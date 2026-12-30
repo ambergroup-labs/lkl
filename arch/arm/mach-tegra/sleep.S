@@ -22,6 +22,8 @@
 #define CLK_RESET_CCLK_BURST	0x20
 #define CLK_RESET_CCLK_DIVIDER  0x24
 
+.arch armv7-a
+
 #if defined(CONFIG_HOTPLUG_CPU) || defined(CONFIG_PM_SLEEP)
 /*
  * tegra_disable_clean_inv_dcache
@@ -46,7 +48,7 @@ ENTRY(tegra_disable_clean_inv_dcache)
 	blne	v7_flush_dcache_louis
 	bleq	v7_flush_dcache_all
 
-	/* Trun off coherency */
+	/* Turn off coherency */
 	exit_smp r4, r5
 
 	ldmfd	sp!, {r0, r4-r5, r7, r9-r11, pc}

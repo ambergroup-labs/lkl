@@ -14,7 +14,6 @@
 #include <linux/module.h>
 #include <linux/nvmem-provider.h>
 #include <linux/of.h>
-#include <linux/of_device.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
 #include <linux/clk.h>
@@ -102,7 +101,7 @@ static int imx_iim_probe(struct platform_device *pdev)
 	struct nvmem_config cfg = {};
 	const struct imx_iim_drvdata *drvdata = NULL;
 
-	iim = devm_kzalloc(dev, sizeof(*iim), GFP_KERNEL);
+	iim = devm_kzalloc_obj(dev, *iim);
 	if (!iim)
 		return -ENOMEM;
 
@@ -116,11 +115,11 @@ static int imx_iim_probe(struct platform_device *pdev)
 	if (IS_ERR(iim->clk))
 		return PTR_ERR(iim->clk);
 
-	cfg.name = "imx-iim",
-	cfg.read_only = true,
-	cfg.word_size = 1,
-	cfg.stride = 1,
-	cfg.reg_read = imx_iim_read,
+	cfg.name = "imx-iim";
+	cfg.read_only = true;
+	cfg.word_size = 1;
+	cfg.stride = 1;
+	cfg.reg_read = imx_iim_read;
 	cfg.dev = dev;
 	cfg.size = drvdata->nregs;
 	cfg.priv = iim;

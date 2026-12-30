@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 #
 # This program is free software; you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -7,7 +7,6 @@
 # Author: Octavian Purdila <tavi@cs.pub.ro>
 #
 
-from __future__ import print_function
 
 import argparse
 import os
@@ -48,6 +47,7 @@ class Reporter(tap13.Reporter):
 mydir=os.path.dirname(os.path.realpath(__file__))
 
 tests = [
+    'vm-boot.sh',
     'boot.sh',
     'disk.sh -t ext4',
     'disk.sh -t btrfs',
@@ -58,15 +58,16 @@ tests = [
     'net.sh -b pipe',
     'net.sh -b raw',
     'net.sh -b macvtap',
+    'net.sh -b wintap',
+    'net.sh -b slirp',
     'lklfuse.sh -t ext4',
     'lklfuse.sh -t btrfs',
     'lklfuse.sh -t vfat',
     'lklfuse.sh -t xfs',
+    'config',
     'hijack-test.sh',
-    'disk-vfio-pci.sh -t ext4 run',
-    'disk-vfio-pci.sh -t btrfs run',
-    'disk-vfio-pci.sh -t vfat run',
-    'disk-vfio-pci.sh -t xfs run'
+    'LKL_HIJACK_ZPOLINE=1 hijack-test.sh',
+    'disk-vfio-pci.sh',
 ]
 
 parser = argparse.ArgumentParser(description='LKL test runner')
@@ -136,7 +137,7 @@ for s in tap.run.suites:
         except:
             log = ""
 
-        jt = TestCase(t.description, elapsed_sec=secs, stdout=log)
+        jt = TestCase(t.description, elapsed_sec=secs, stdout=log, classname=s.name)
         if t.result == 'skip':
             jt.add_skipped_info(output=log)
         elif t.result == 'not ok':

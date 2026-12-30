@@ -86,12 +86,11 @@ static int brcmstb_reset_probe(struct platform_device *pdev)
 	struct brcmstb_reset *priv;
 	struct resource *res;
 
-	priv = devm_kzalloc(kdev, sizeof(*priv), GFP_KERNEL);
+	priv = devm_kzalloc_obj(kdev, *priv);
 	if (!priv)
 		return -ENOMEM;
 
-	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
-	priv->base = devm_ioremap_resource(kdev, res);
+	priv->base = devm_platform_get_and_ioremap_resource(pdev, 0, &res);
 	if (IS_ERR(priv->base))
 		return PTR_ERR(priv->base);
 

@@ -1,12 +1,13 @@
 #include <stdio.h>
 #include <stdarg.h>
+#include <stdlib.h>
 #include <time.h>
 
 #include "test.h"
 
 /* circular log buffer */
 
-static char log_buf[0x10000];
+static char log_buf[0x80000];
 static char *head = log_buf, *tail = log_buf;
 
 static inline void advance(char **ptr)
@@ -25,11 +26,37 @@ static void log_char(char c)
 		advance(&head);
 }
 
+char *lkl_test_get_log(void)
+{
+	unsigned int size = 0;
+	char *i, *j, *log;
+
+	i = head;
+	while (i != tail) {
+		size++;
+		advance(&i);
+	}
+
+	log = malloc(size + 1);
+	if (!log)
+		return log;
+
+	i = head;
+	j = log;
+	while (i != tail) {
+		*j++ = *i;
+		advance(&i);
+	}
+	*i = 0;
+
+	return log;
+}
+
 static void print_log(void)
 {
 	char last;
 
-	printf(" log: |\n");
+	printf(" log: |1\n");
 	last = '\n';
 	while (head != tail) {
 		if (last == '\n')
@@ -63,7 +90,7 @@ int lkl_test_run(const struct lkl_test *tests, int nr, const char *fmt, ...)
 
 		start = clock();
 
-		ret = t->fn(t->arg1, t->arg2, t->arg3);
+		ret = t->fn();
 
 		stop = clock();
 

@@ -11,7 +11,6 @@
 #include <linux/delay.h>
 #include <linux/slab.h>
 #include <linux/of.h>
-#include <linux/of_device.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
 #include <linux/err.h>
@@ -295,7 +294,7 @@ static int mv_usb2_phy_probe(struct platform_device *pdev)
 	struct phy_provider *phy_provider;
 	struct mv_usb2_phy *mv_phy;
 
-	mv_phy = devm_kzalloc(&pdev->dev, sizeof(*mv_phy), GFP_KERNEL);
+	mv_phy = devm_kzalloc_obj(&pdev->dev, *mv_phy);
 	if (!mv_phy)
 		return -ENOMEM;
 
@@ -331,7 +330,7 @@ static struct platform_driver mv_usb2_phy_driver = {
 	.probe	= mv_usb2_phy_probe,
 	.driver = {
 		.name   = "mv-usb2-phy",
-		.of_match_table = of_match_ptr(mv_usbphy_dt_match),
+		.of_match_table = mv_usbphy_dt_match,
 	},
 };
 module_platform_driver(mv_usb2_phy_driver);

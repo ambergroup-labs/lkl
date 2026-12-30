@@ -1,3 +1,5 @@
+.. SPDX-License-Identifier: GPL-2.0
+
 .. include:: ../disclaimer-ita.rst
 
 :Original: :ref:`Documentation/process/maintainer-pgp-guide.rst <pgpguide>`
@@ -57,7 +59,7 @@ pratiche di sicurezza messe in atto.
 
 Il principio sopra indicato è la ragione per la quale è necessaria questa
 guida. Vogliamo essere sicuri che il riporre la fiducia negli sviluppatori
-non sia fatto semplicemente per incolpare qualcun'altro per future falle di
+non sia fatto unicamente per incolpare qualcun'altro per future falle di
 sicurezza. L'obiettivo è quello di fornire una serie di linee guida che gli
 sviluppatori possano seguire per creare un ambiente di lavoro sicuro e
 salvaguardare le chiavi PGP usate nello stabilire l'integrità del kernel Linux
@@ -68,42 +70,25 @@ stesso.
 Strumenti PGP
 =============
 
-Usare GnuPG v2
---------------
+Usare GnuPG 2.4 o successivo
+----------------------------
 
 La vostra distribuzione potrebbe avere già installato GnuPG, dovete solo
-verificare che stia utilizzando la versione 2.x e non la serie 1.4 --
-molte distribuzioni forniscono entrambe, di base il comando ''gpg''
-invoca GnuPG v.1. Per controllate usate::
+verificare che stia utilizzando la versione abbastanza recente. Per controllate
+usate::
 
     $ gpg --version | head -n1
 
-Se visualizzate ``gpg (GnuPG) 1.4.x``, allora state usando GnuPG v.1.
-Provate il comando ``gpg2`` (se non lo avete, potreste aver bisogno
-di installare il pacchetto gnupg2)::
-
-    $ gpg2 --version | head -n1
-
-Se visualizzate  ``gpg (GnuPG) 2.x.x``, allora siete pronti a partire.
-Questa guida assume che abbiate la versione 2.2.(o successiva) di GnuPG.
-Se state usando la versione 2.0, alcuni dei comandi indicati qui non
-funzioneranno, in questo caso considerate un aggiornamento all'ultima versione,
-la 2.2. Versioni di gnupg-2.1.11 e successive dovrebbero essere compatibili
-per gli obiettivi di questa guida.
-
-Se avete entrambi i comandi: ``gpg`` e ``gpg2``, assicuratevi di utilizzare
-sempre la versione V2, e non quella vecchia. Per evitare errori potreste creare
-un alias::
-
-    $ alias gpg=gpg2
-
-Potete mettere questa opzione nel vostro  ``.bashrc`` in modo da essere sicuri.
+Se state utilizzando la versione 2.4 o successiva, allora siete pronti a
+partire. Se invece state usando una versione precedente, allora si tratta
+di una versione di GnuPG non più mantenuta, e alcuni comandi elencati in
+questa guida potrebbero non funzionare.
 
 Configurare le opzioni di gpg-agent
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 L'agente GnuPG è uno strumento di aiuto che partirà automaticamente ogni volta
-che userete il comando ``gpg`` e funzionerà in background con l'obiettivo di
+che userete il comando ``gpg`` e funzionerà in *background* con l'obiettivo di
 individuare la passphrase. Ci sono due opzioni che dovreste conoscere
 per personalizzare la scadenza della passphrase nella cache:
 
@@ -131,19 +116,7 @@ valori::
     riguarda vecchie le versioni di GnuPG, poiché potrebbero non svolgere più
     bene il loro compito.
 
-Impostare un *refresh* con cronjob
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Potreste aver bisogno di rinfrescare regolarmente il vostro portachiavi in
-modo aggiornare le chiavi pubbliche di altre persone, lavoro che è svolto
-al meglio con un cronjob giornaliero::
-
-    @daily /usr/bin/gpg2 --refresh >/dev/null 2>&1
-
-Controllate il percorso assoluto del vostro comando ``gpg`` o ``gpg2`` e usate
-il comando ``gpg2`` se per voi ``gpg`` corrisponde alla versione GnuPG v.1.
-
-.. _it_master_key:
+.. _it_protect_your_key:
 
 Proteggere la vostra chiave PGP primaria
 ========================================
@@ -155,55 +128,62 @@ al documento "`Protecting Code Integrity`_" che abbiamo menzionato prima.
 Dovreste inoltre creare una nuova chiave se quella attuale è inferiore a 2048
 bit (RSA).
 
-Chiave principale o sottochiavi
--------------------------------
+Le sottochiavi PGP
+------------------
 
-Le sottochiavi sono chiavi PGP totalmente indipendenti, e sono collegate alla
-chiave principale attraverso firme certificate. È quindi importante
-comprendere i seguenti punti:
+Raramente le chiavi PGP sono composte da una singola coppia -- solitamente, sono
+una collezione di sottochiavi indipendenti usate per diversi scopi in funzione
+delle capacità assegnate al momento della creazione. Una chiave PGP può avere
+quattro capacità:
 
-1. Non ci sono differenze tecniche tra la chiave principale e la sottochiave.
-2. In fesa di creazione, assegniamo limitazioni funzionali ad ogni chiave
-   assegnando capacità specifiche.
-3. Una chiave PGP può avere 4 capacità:
+- **[S]** può essere usata per firmare
+- **[E]** può essere usata per criptare
+- **[A]** può essere usata per autenticare
+- **[C]** può essere usata per certificare altre chiavi
 
-   - **[S]** può essere usata per firmare
-   - **[E]** può essere usata per criptare
-   - **[A]** può essere usata per autenticare
-   - **[C]** può essere usata per certificare altre chiavi
+La chiave con la capacità **[C]** viene spesso chiamata chiave "passepartout"
+(*master key*), ma è una terminologia fuorviante perché lascia intendere che la
+chiave di certificato possa essere usate in sostituzione delle altre (proprio
+come le vere chiavi passpartout in grado di aprire diverse serrature). Dato che
+questo non è il caso, per evitare fraintendimenti, in questa guida ci riferiremo
+a questa chiave chiamandola "La chiave di certificazione".
 
-4. Una singola chiave può avere più capacità
-5. Una sottochiave è completamente indipendente dalla chiave principale.
-   Un messaggio criptato con la sottochiave non può essere decrittato con
-   quella principale. Se perdete la vostra sottochiave privata, non può
-   essere rigenerata in nessun modo da quella principale.
+I seguenti punti sono molto importanti:
 
-La chiave con capacità **[C]** (certify) è identificata come la chiave
-principale perché è l'unica che può essere usata per indicare la relazione
-con altre chiavi. Solo la chiave **[C]** può essere usata per:
+1. Tutte le sottochiavi sono indipendenti. Se perdete una sottochiave privata
+   non potrete recuperarla usando le altre.
+2. Ad eccezione della chiave di certificazione, ci possono essere più
+   sottochiavi con le stesse capacità (per esempio, potete avere 2 sottochiavi
+   per criptare, 3 per firmare, ma solo una per una sola per certificare). Tutte
+   le sottochiavi sono indipendenti -- un messaggio criptato usando una chiave
+   **[E]** non può essere decriptato usano altre sottochiavi **[E]**.
+3. Una sottochiave può avere più capacità (per esempio, la chiave **[C]** può
+   anche essere una chiave **[S]**).
 
-- Aggiungere o revocare altre chiavi (sottochiavi) che hanno capacità S/E/A
-- Aggiungere, modificare o eliminare le identità (unids) associate alla chiave
-- Aggiungere o modificare la data di termine di sé stessa o di ogni sottochiave
-- Firmare le chiavi di altre persone a scopo di creare una rete di fiducia
+La chiave con capacità **[C]** (certificazione) è la sola che può essere usata
+per indicare relazioni fra chiavi. Solo la chiave **[C]** può essere usata per:
+
+- aggiungere o revocare altre chiavi (sottochiavi) che hanno capacità S/E/A;
+- aggiungere, modificare o eliminare le identità (unids) associate alla chiave;
+- aggiungere o modificare la propria data di scadenza o delle sottochiavi;
+- firmare le chiavi di altre persone a scopo di creare una rete di fiducia.
 
 Di base, alla creazione di nuove chiavi, GnuPG genera quanto segue:
 
-- Una chiave madre che porta sia la capacità di certificazione che quella
-  di firma (**[SC]**)
-- Una sottochiave separata con capacità di criptaggio (**[E]**)
+- Una chiave la capacità di certificazione che quella di firma (**[SC]**)
+- Una sottochiave separata con capacità di criptare (**[E]**)
 
-Se avete usato i parametri di base per generare la vostra chiave, quello
+
+
+
+Se avete usato i parametri predefiniti per generare la vostra chiave, quello
 sarà il risultato. Potete verificarlo utilizzando ``gpg --list-secret-keys``,
 per esempio::
 
-    sec   rsa2048 2018-01-23 [SC] [expires: 2020-01-23]
+    sec   ed25519 2022-12-20 [SC] [expires: 2024-12-19]
           000000000000000000000000AAAABBBBCCCCDDDD
     uid           [ultimate] Alice Dev <adev@kernel.org>
-    ssb   rsa2048 2018-01-23 [E] [expires: 2020-01-23]
-
-Qualsiasi chiave che abbia la capacità **[C]** è la vostra chiave madre,
-indipendentemente da quali altre capacità potreste averle assegnato.
+    ssb   cv25519 2022-12-20 [E] [expires: 2024-12-19]
 
 La lunga riga sotto la voce ``sec`` è la vostra impronta digitale --
 negli esempi che seguono, quando vedere ``[fpr]`` ci si riferisce a questa
@@ -237,22 +217,6 @@ possano ricevere la vostra nuova sottochiave::
 
     $ gpg --send-key [fpr]
 
-.. note:: Supporto ECC in GnuPG
-    GnuPG 2.1 e successivi supportano pienamente *Elliptic Curve Cryptography*,
-    con la possibilità di combinare sottochiavi ECC con le tradizionali chiavi
-    primarie RSA. Il principale vantaggio della crittografia ECC è che è molto
-    più veloce da calcolare e crea firme più piccole se confrontate byte per
-    byte con le chiavi RSA a più di 2048 bit. A meno che non pensiate di
-    utilizzare un dispositivo smartcard che non supporta le operazioni ECC, vi
-    raccomandiamo ti creare sottochiavi di firma ECC per il vostro lavoro col
-    kernel.
-
-    Se per qualche ragione preferite rimanere con sottochiavi RSA, nel comando
-    precedente, sostituite "ed25519" con "rsa2048". In aggiunta, se avete
-    intenzione di usare un dispositivo hardware che non supporta le chiavi
-    ED25519 ECC, come la Nitrokey Pro o la Yubikey, allora dovreste usare
-    "nistp256" al posto di "ed25519".
-
 Copia di riserva della chiave primaria per gestire il recupero da disastro
 --------------------------------------------------------------------------
 
@@ -260,7 +224,7 @@ Maggiori sono le firme di altri sviluppatori che vengono applicate alla vostra,
 maggiori saranno i motivi per avere una copia di riserva che non sia digitale,
 al fine di effettuare un recupero da disastro.
 
-Il modo migliore per creare una copia fisica della vostra chiave privata è
+Un buon modo per creare una copia fisica della vostra chiave privata è
 l'uso del programma ``paperkey``. Consultate ``man paperkey`` per maggiori
 dettagli sul formato dell'output ed i suoi punti di forza rispetto ad altre
 soluzioni. Paperkey dovrebbe essere già pacchettizzato per la maggior parte
@@ -271,11 +235,11 @@ vostra chiave privata::
 
     $ gpg --export-secret-key [fpr] | paperkey -o /tmp/key-backup.txt
 
-Stampate il file (o fate un pipe direttamente verso lpr), poi prendete
-una penna e scrivete la passphare sul margine del foglio.  **Questo è
-caldamente consigliato** perché la copia cartacea è comunque criptata con
-la passphrase, e se mai doveste cambiarla non vi ricorderete qual'era al
-momento della creazione di quella copia -- *garantito*.
+Stampate il file, poi prendete una penna e scrivete la passphare sul
+margine del foglio.  **Questo è caldamente consigliato** perché la copia
+cartacea è comunque criptata con la passphrase, e se mai doveste
+cambiarla non vi ricorderete qual'era al momento della creazione di
+quella copia -- *garantito*.
 
 Mettete la copia cartacea e la passphrase scritta a mano in una busta e
 mettetela in un posto sicuro e ben protetto, preferibilmente fuori casa,
@@ -283,12 +247,9 @@ magari in una cassetta di sicurezza in banca.
 
 .. note::
 
-    Probabilmente la vostra stampante non è più quello stupido dispositivo
-    connesso alla porta parallela, ma dato che il suo output è comunque
-    criptato con la passphrase, eseguire la stampa in un sistema "cloud"
-    moderno dovrebbe essere comunque relativamente sicuro. Un'opzione potrebbe
-    essere quella di cambiare la passphrase della vostra chiave primaria
-    subito dopo aver finito con paperkey.
+    La chiave è comunque criptata con la vostra passphrase, quindi
+    stampare anche con stampanti moderne "integrate nel cloud" dovrebbe
+    rimanere un'operazione relativamente sicura.
 
 Copia di riserva di tutta la cartella GnuPG
 -------------------------------------------
@@ -304,17 +265,17 @@ prontezza rispetto al recupero da disastro che abbiamo risolto con
 vostra chiave Certify -- ovvero quando fate modifiche alle vostre chiavi o
 firmate le chiavi di altre persone ad una conferenza o ad un gruppo d'incontro.
 
-Incominciate con una piccola chiavetta di memoria USB (preferibilmente due)
-che userete per le copie di riserva. Dovrete criptarle usando LUKS -- fate
-riferimento alla documentazione della vostra distribuzione per capire come
-fare.
+Incominciate con un supporto di memoria esterno (preferibilmente due) che
+userete per le copie di riserva. Dovrete creare su questo dispositivo una
+partizione criptata usando LUKS -- fate riferimento alla documentazione
+della vostra distribuzione per capire come fare.
 
 Per la passphrase di criptazione, potete usare la stessa della vostra chiave
 primaria.
 
-Una volta che il processo di criptazione è finito, reinserite il disco USB ed
-assicurativi che venga montato correttamente. Copiate interamente la cartella
-``.gnugp`` nel disco criptato::
+Una volta che il processo di criptazione è finito, reinserite il vostro
+dispositivo ed assicurativi che venga montato correttamente. Copiate
+interamente la cartella ``.gnugp`` nel disco criptato::
 
     $ cp -a ~/.gnupg /media/disk/foo/gnupg-backup
 
@@ -323,11 +284,11 @@ Ora dovreste verificare che tutto continui a funzionare::
     $ gpg --homedir=/media/disk/foo/gnupg-backup --list-key [fpr]
 
 Se non vedete errori, allora dovreste avere fatto tutto con successo.
-Smontate il disco USB, etichettatelo per bene di modo da evitare di
-distruggerne il contenuto non appena vi serve una chiavetta USB a caso, ed
-infine mettetelo in un posto sicuro -- ma non troppo lontano, perché vi servirà
-di tanto in tanto per modificare le identità, aggiungere o revocare
-sottochiavi, o firmare le chiavi di altre persone.
+Smontate il dispositivo, etichettatelo per bene di modo da evitare di
+sovrascriverlo per errore, ed infine mettetelo in un posto sicuro -- ma non
+troppo lontano, perché vi servirà di tanto in tanto per modificare le
+identità, aggiungere o revocare sottochiavi, o firmare le chiavi di altre
+persone.
 
 Togliete la chiave primaria dalla vostra home
 ---------------------------------------------
@@ -356,19 +317,19 @@ cartella home e la si archivia su un dispositivo disconnesso.
     che stiamo per fare renderà la vostra chiave inutile se non avete delle
     copie di riserva utilizzabili!
 
-Per prima cosa, identificate il keygrip della vostra chiave primaria::
+Per prima cosa, identificate il "keygrip" della vostra chiave primaria::
 
     $ gpg --with-keygrip --list-key [fpr]
 
 L'output assomiglierà a questo::
 
-    pub   rsa2048 2018-01-24 [SC] [expires: 2020-01-24]
+    pub   ed25519 2022-12-20 [SC] [expires: 2022-12-19]
           000000000000000000000000AAAABBBBCCCCDDDD
           Keygrip = 1111000000000000000000000000000000000000
     uid           [ultimate] Alice Dev <adev@kernel.org>
-    sub   rsa2048 2018-01-24 [E] [expires: 2020-01-24]
+    sub   cv25519 2022-12-20 [E] [expires: 2022-12-19]
           Keygrip = 2222000000000000000000000000000000000000
-    sub   ed25519 2018-01-24 [S]
+    sub   ed25519 2022-12-20 [S]
           Keygrip = 3333000000000000000000000000000000000000
 
 Trovate la voce keygrid che si trova sotto alla riga ``pub`` (appena sotto
@@ -381,7 +342,7 @@ ad un file nella cartella ``~/.gnupg``::
     2222000000000000000000000000000000000000.key
     3333000000000000000000000000000000000000.key
 
-Quello che dovrete fare è rimuovere il file .key che corrisponde al keygrip
+È sufficiente rimuovere il file .key che corrisponde al keygrip
 della chiave primaria::
 
     $ cd ~/.gnupg/private-keys-v1.d
@@ -391,11 +352,11 @@ Ora, se eseguite il comando ``--list-secret-keys``, vedrete che la chiave
 primaria non compare più (il simbolo ``#`` indica che non è disponibile)::
 
     $ gpg --list-secret-keys
-    sec#  rsa2048 2018-01-24 [SC] [expires: 2020-01-24]
+    sec#  ed25519 2022-12-20 [SC] [expires: 2024-12-19]
           000000000000000000000000AAAABBBBCCCCDDDD
     uid           [ultimate] Alice Dev <adev@kernel.org>
-    ssb   rsa2048 2018-01-24 [E] [expires: 2020-01-24]
-    ssb   ed25519 2018-01-24 [S]
+    ssb   cv25519 2022-12-20 [E] [expires: 2024-12-19]
+    ssb   ed25519 2022-12-20 [S]
 
 Dovreste rimuovere anche i file ``secring.gpg`` che si trovano nella cartella
 ``~/.gnupg``, in quanto rimasugli delle versioni precedenti di GnuPG.
@@ -426,8 +387,9 @@ Inoltre, ogni volta che viene fatta un'operazione con GnuPG, le chiavi vengono
 caricate nella memoria di sistema e potrebbero essere rubate con l'uso di
 malware sofisticati (pensate a Meltdown e a Spectre).
 
-Il miglior modo per proteggere le proprie chiave è di spostarle su un
-dispositivo specializzato in grado di effettuare operazioni smartcard.
+Un buon modo per proteggere completamente le vostre chiavi è di spostarle
+su un dispositivo specializzato in grado di effettuare operazioni
+smartcard.
 
 I benefici di una smartcard
 ---------------------------
@@ -436,12 +398,13 @@ Una smartcard contiene un chip crittografico che è capace di immagazzinare
 le chiavi private ed effettuare operazioni crittografiche direttamente sulla
 carta stessa. Dato che la chiave non lascia mai la smartcard, il sistema
 operativo usato sul computer non sarà in grado di accedere alle chiavi.
-Questo è molto diverso dai dischi USB criptati che abbiamo usato allo scopo di
-avere una copia di riserva sicura -- quando il dispositivo USB è connesso e
-montato, il sistema operativo potrà accedere al contenuto delle chiavi private.
+Questo è molto diverso dal dispositivo di memoria criptato che abbiamo usato
+allo scopo di avere una copia di riserva sicura -- quando quel dispositivo
+è connesso e montato, il sistema operativo potrà accedere al contenuto
+delle chiavi private.
 
-L'uso di un disco USB criptato non può sostituire le funzioni di un dispositivo
-capace di operazioni di tipo smartcard.
+L'uso di un dispositivo di memoria esterno criptato non può sostituire le
+funzioni di un dispositivo capace di operazioni di tipo smartcard.
 
 Dispositivi smartcard disponibili
 ---------------------------------
@@ -452,29 +415,30 @@ implementi le funzionalità delle smartcard.  Sul mercato ci sono diverse
 soluzioni disponibili:
 
 - `Nitrokey Start`_: è Open hardware e Free Software, è basata sul progetto
-  `GnuK`_ della FSIJ. Questo è uno dei pochi dispositivi a supportare le chiavi
-  ECC ED25519, ma offre meno funzionalità di sicurezza (come la resistenza
-  alla manomissione o alcuni attacchi ad un canale laterale).
-- `Nitrokey Pro 2`_: è simile alla Nitrokey Start, ma è più resistente alla
-  manomissione e offre più funzionalità di sicurezza. La Pro 2 supporta la
-  crittografia ECC (NISTP).
+  `GnuK`_ della FSIJ. È una delle opzioni più economiche, ma offre meno
+  funzionalità di sicurezza (come la resistenza alla manomissione o alcuni
+  attacchi ad un canale laterale).
+- `Nitrokey 3`_: è simile alla Nitrokey Start, ma è più resistente alla
+  manomissione, offre più funzionalità di sicurezza e diverse forme USB.
+  Supporta la crittografia ECC (ED25519 e NISTP).
 - `Yubikey 5`_: l'hardware e il software sono proprietari, ma è più economica
-  della  Nitrokey Pro ed è venduta anche con porta USB-C il che è utile con i
-  computer portatili più recenti. In aggiunta, offre altre funzionalità di
-  sicurezza come FIDO, U2F, e ora supporta anche le chiavi ECC (NISTP)
+  della Nitrokey a parità di funzionalità. Supporta la crittografia ECC
+  (ED25519 e NISTP).
 
-`Su LWN c'è una buona recensione`_ dei modelli elencati qui sopra e altri.
-La scelta dipenderà dal costo, dalla disponibilità nella vostra area
-geografica e vostre considerazioni sull'hardware aperto/proprietario.
+La vostra scelta dipenderà dal costo, la disponibilità nella vostra regione, e
+sulla scelta fra dispositivi aperti e proprietari.
 
-Se volete usare chiavi ECC, la vostra migliore scelta sul mercato è la
-Nitrokey Start.
+.. note::
 
-.. _`Nitrokey Start`: https://shop.nitrokey.com/shop/product/nitrokey-start-6
-.. _`Nitrokey Pro 2`: https://shop.nitrokey.com/shop/product/nitrokey-pro-2-3
+    Se siete elencati in una voce `M:` nel file MAINTAINERS o avete un
+    profilo su kernel.org, allora `potrete avere gratuitamente una
+    Nitrokey Start`_ grazie alla fondazione Linux.
+
+.. _`Nitrokey Start`: https://www.nitrokey.com/products/nitrokeys
+.. _`Nitrokey 3`: https://www.nitrokey.com/products/nitrokeys
 .. _`Yubikey 5`: https://www.yubico.com/product/yubikey-5-overview/
-.. _Gnuk: http://www.fsij.org/doc-gnuk/
-.. _`Su LWN c'è una buona recensione`: https://lwn.net/Articles/736231/
+.. _Gnuk: https://www.fsij.org/doc-gnuk/
+.. _`potrete avere gratuitamente una Nitrokey Start`: https://www.kernel.org/nitrokey-digital-tokens-for-kernel-developers.html
 
 Configurare il vostro dispositivo smartcard
 -------------------------------------------
@@ -507,13 +471,19 @@ dell'amministratore viene usato così raramente che è inevitabile dimenticarsel
 se non lo si annota.
 
 Tornando al nostro menu, potete impostare anche altri valori (come il nome,
-il sesso, informazioni d'accesso, eccetera), ma non sono necessari e aggiunge
+il genere, informazioni d'accesso, eccetera), ma non sono necessari e aggiunge
 altre informazioni sulla carta che potrebbero trapelare in caso di smarrimento.
 
 .. note::
 
     A dispetto del nome "PIN", né il PIN utente né quello dell'amministratore
     devono essere esclusivamente numerici.
+
+.. warning::
+
+    Alcuni dispositivi richiedono la presenza delle sottochiavi nel dispositivo
+    stesso prima che possiate cambiare la passphare. Verificate la
+    documentazione del produttore.
 
 Spostare le sottochiavi sulla smartcard
 ---------------------------------------
@@ -527,11 +497,11 @@ dell'amministratore::
 
     Secret subkeys are available.
 
-    pub  rsa2048/AAAABBBBCCCCDDDD
-         created: 2018-01-23  expires: 2020-01-23  usage: SC
+    pub  ed25519/AAAABBBBCCCCDDDD
+         created: 2022-12-20  expires: 2024-12-19  usage: SC
          trust: ultimate      validity: ultimate
-    ssb  rsa2048/1111222233334444
-         created: 2018-01-23  expires: never       usage: E
+    ssb  cv25519/1111222233334444
+         created: 2022-12-20  expires: never       usage: E
     ssb  ed25519/5555666677778888
          created: 2017-12-07  expires: never       usage: S
     [ultimate] (1). Alice Dev <adev@kernel.org>
@@ -596,11 +566,11 @@ Ora, se doveste usare l'opzione ``--list-secret-keys``, vedrete una
 sottile differenza nell'output::
 
     $ gpg --list-secret-keys
-    sec#  rsa2048 2018-01-24 [SC] [expires: 2020-01-24]
+    sec#  ed25519 2022-12-20 [SC] [expires: 2024-12-19]
           000000000000000000000000AAAABBBBCCCCDDDD
     uid           [ultimate] Alice Dev <adev@kernel.org>
-    ssb>  rsa2048 2018-01-24 [E] [expires: 2020-01-24]
-    ssb>  ed25519 2018-01-24 [S]
+    ssb>  cv25519 2022-12-20 [E] [expires: 2024-12-19]
+    ssb>  ed25519 2022-12-20 [S]
 
 Il simbolo ``>`` in ``ssb>`` indica che la sottochiave è disponibile solo
 nella smartcard. Se tornate nella vostra cartella delle chiavi segrete e
@@ -663,7 +633,7 @@ eseguite::
 Se per voi è più facile da memorizzare, potete anche utilizzare una data
 specifica (per esempio, il vostro compleanno o capodanno)::
 
-    $ gpg --quick-set-expire [fpr] 2020-07-01
+    $ gpg --quick-set-expire [fpr] 2038-07-01
 
 Ricordatevi di inviare l'aggiornamento ai keyserver::
 
@@ -678,6 +648,21 @@ dovreste importarle nella vostra cartella di lavoro abituale::
     $ gpg --export | gpg --homedir ~/.gnupg --import
     $ unset GNUPGHOME
 
+Usare gpg-agent con ssh
+~~~~~~~~~~~~~~~~~~~~~~~
+
+Se dovete firmare tag o commit su un sistema remoto, potete ridirezionare il
+vostro gpg-agent attraverso ssh. Consultate le istruzioni disponibili nella wiki
+GnuPG:
+
+- `Agent Forwarding over SSH`_
+
+Funziona senza troppi intoppi se avete la possibilità di modificare le
+impostazioni di sshd sul sistema remoto.
+
+.. _`Agent Forwarding over SSH`: https://wiki.gnupg.org/AgentForwarding
+
+.. _it_pgp_with_git:
 
 Usare PGP con Git
 =================
@@ -688,8 +673,8 @@ storia completa del progetto, inclusi i suoi tag, i commit ed i rami. Tuttavia,
 con i centinaia di repositori clonati che ci sono in giro, come si fa a
 verificare che la loro copia di linux.git non è stata manomessa da qualcuno?
 
-Oppure, cosa succede se viene scoperta una backdoor nel codice e la riga
-"Autore" dice che sei stato tu, mentre tu sei abbastanza sicuro di
+Oppure, cosa succede se viene scoperto del codice malevolo nel kernel e la
+riga "Autore" dice che sei stato tu, mentre tu sei abbastanza sicuro di
 `non averci niente a che fare`_?
 
 Per risolvere entrambi i problemi, Git ha introdotto l'integrazione con PGP.
@@ -710,11 +695,6 @@ avere più chiavi segrete, potete dire a git quale dovrebbe usare (``[fpg]``
 è la vostra impronta digitale)::
 
     $ git config --global user.signingKey [fpr]
-
-**IMPORTANTE**: se avete una comando dedicato per ``gpg2``, allora dovreste
-dire a git di usare sempre quello piuttosto che il vecchio comando ``gpg``::
-
-    $ git config --global gpg.program gpg2
 
 Come firmare i tag
 ------------------
@@ -749,9 +729,9 @@ Il merge conterrà qualcosa di simile::
     # gpg: Signature made [...]
     # gpg: Good signature from [...]
 
-Se state verificando il tag di qualcun altro, allora dovrete importare
-la loro chiave PGP. Fate riferimento alla sezione ":ref:`it_verify_identities`"
-che troverete più avanti.
+Se state verificando il tag di qualcun altro, allora dovrete prima
+importare la loro chiave PGP. Fate riferimento alla sezione
+":ref:`it_verify_identities`" che troverete più avanti.
 
 Configurare git per firmare sempre i tag con annotazione
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -765,16 +745,17 @@ dovete impostare la seguente opzione globale::
 Come usare commit firmati
 -------------------------
 
-Creare dei commit firmati è facile, ma è molto più difficile utilizzarli
-nello sviluppo del kernel linux per via del fatto che ci si affida alle
-liste di discussione e questo modo di procedere non mantiene le firme PGP
-nei commit. In aggiunta, quando si usa *rebase* nel proprio repositorio
-locale per allinearsi al kernel anche le proprie firme PGP verranno scartate.
-Per questo motivo, la maggior parte degli sviluppatori del kernel non si
-preoccupano troppo di firmare i propri commit ed ignoreranno quelli firmati
-che si trovano in altri repositori usati per il proprio lavoro.
+È anche possibile creare dei commit firmati, ma la loro utilità nello
+sviluppo del kernel Linux è limitata. Il flusso di lavoro per contribuire
+al kernel si basa sull'invio di patch, e la conversione dei commit in
+patch non preserva le firme PGP dei commit. Inoltre, quando si esegue il
+*rebase* del proprio repositorio su un ramo principale più recente, le
+firme PGP dei commit verranno scartate. Per questo motivo, la maggior
+parte degli sviluppatori del kernel non si preoccupano troppo di firmare
+i propri commit ed ignoreranno quelli firmati che si trovano in altri
+repositori usati per il proprio lavoro.
 
-Tuttavia, se avete il vostro repositorio di lavoro disponibile al pubblico
+Detto ciò, se avete il vostro repositorio di lavoro disponibile al pubblico
 su un qualche servizio di hosting git (kernel.org, infradead.org, ozlabs.org,
 o altri), allora la raccomandazione è di firmare tutti i vostri commit
 anche se gli sviluppatori non ne beneficeranno direttamente.
@@ -786,17 +767,18 @@ Vi raccomandiamo di farlo per i seguenti motivi:
    esternamente che hanno firme PGP sui commit avranno un certo valore a
    questo scopo.
 2. Se dovesse mai capitarvi di clonare il vostro repositorio locale (per
-   esempio dopo un danneggiamento del disco), la firma vi permetterà di
-   verificare l'integrità del repositorio prima di riprendere il lavoro.
+   esempio dopo aver reinstallato il vostro sistema), la firma vi
+   permetterà di verificare l'integrità del repositorio prima di
+   riprendere il lavoro.
 3. Se qualcuno volesse usare *cherry-pick* sui vostri commit, allora la firma
    permetterà di verificare l'integrità dei commit prima di applicarli.
 
 Creare commit firmati
 ~~~~~~~~~~~~~~~~~~~~~
 
-Per creare un commit firmato, dovete solamente aggiungere l'opzione ``-S``
-al comando ``git commit`` (si usa la lettera maiuscola per evitare
-conflitti con un'altra opzione)::
+Per creare un commit firmato, aggiungete l'opzione ``-S`` al comando
+``git commit`` (si usa la lettera maiuscola per evitare conflitti con
+un'altra opzione)::
 
     $ git commit -S
 
@@ -814,10 +796,70 @@ Potete dire a git di firmare sempre i commit::
 
 .. _it_verify_identities:
 
+Come lavorare con patch firmate
+-------------------------------
+
+Esiste la possibilità di usare la vostra chiave PGP per firmare le patch che
+invierete alla liste di discussione del kernel. I meccanismi esistenti per la
+firma delle email (PGP-Mime o PGP-inline) tendono a causare problemi
+nell'attività di revisione del codice. Si suggerisce, invece, di utilizare lo
+strumento sviluppato da kernel.org che mette nell'intestazione del messaggio
+un'attestazione delle firme crittografiche (tipo DKIM):
+
+- `Patatt Patch Attestation`_
+
+.. _`Patatt Patch Attestation`: https://pypi.org/project/patatt/
+
+Installare e configurate patatt
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. note::
+
+    Se usate B4 per inviare le vostre patch, patatt è già installato ed
+    integrato nel vostro flusso di lavoro.
+
+Lo strumento patatt è disponibile per diverse distribuzioni, dunque cercatelo
+prima lì. Oppure potete installarlo usano pypi "``pip install patatt``"
+
+Se avete già configurato git con la vostra chiave PGP (usando
+``user.signingKey``), allora patatt non ha bisogno di alcuna configurazione
+aggiuntiva. Potete iniziare a firmare le vostre patch aggiungendo un aggancio a
+git-send-email nel vostro repositorio::
+
+    patatt install-hook
+
+Ora, qualsiasi patch che invierete con ``git send-email`` verrà automaticamente
+firmata usando la vostra firma crittografica.
+
+Verificare le firme di patatt
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Se usate ``b4`` per verificare ed applicare le patch, allora tenterà
+automaticamente di verificare tutte le firme DKIM e patatt disponibili. Per
+esempio::
+
+    $ b4 am 20220720205013.890942-1-broonie@kernel.org
+    [...]
+    Checking attestation on all messages, may take a moment...
+    ---
+      ✓ [PATCH v1 1/3] kselftest/arm64: Correct buffer allocation for SVE Z registers
+      ✓ [PATCH v1 2/3] arm64/sve: Document our actual ABI for clearing registers on syscall
+      ✓ [PATCH v1 3/3] kselftest/arm64: Enforce actual ABI for SVE syscalls
+      ---
+      ✓ Signed: openpgp/broonie@kernel.org
+      ✓ Signed: DKIM/kernel.org
+
+.. note::
+
+   Lo sviluppo di patatt e b4 è piuttosto attivo. Si consiglia di verificare la
+   documentazione più recente.
+
+.. _it_kernel_identities:
+
 Come verificare l'identità degli sviluppatori del kernel
 ========================================================
 
-Firmare i tag e i commit è facile, ma come si fa a verificare che la chiave
+Firmare tag e commit è semplice, ma come si fa a verificare che la chiave
 usata per firmare qualcosa appartenga davvero allo sviluppatore e non ad un
 impostore?
 
@@ -854,7 +896,7 @@ Se avete un account kernel.org, al fine di rendere più utile l'uso di WKD
 da parte di altri sviluppatori del kernel, dovreste `aggiungere alla vostra
 chiave lo UID di kernel.org`_.
 
-.. _`aggiungere alla vostra chiave lo UID di kernel.org`: https://korg.wiki.kernel.org/userdoc/mail#adding_a_kernelorg_uid_to_your_pgp_key
+.. _`aggiungere alla vostra chiave lo UID di kernel.org`: https://korg.docs.kernel.org/mail.html#adding-a-kernel-org-uid-to-your-pgp-key
 
 Web of Trust (WOT) o Trust on First Use (TOFU)
 ----------------------------------------------
@@ -867,7 +909,7 @@ essere le entità di certificazione di cui dovreste fidarvi, PGP lascia
 la responsabilità ad ogni singolo utente.
 
 Sfortunatamente, solo poche persone capiscono come funziona la rete di fiducia.
-Nonostante sia un importante aspetto della specifica OpenPGP, recentemente
+Nonostante sia tuttora una parte importante della specifica OpenPGP, recentemente
 le versioni di GnuPG (2.2 e successive) hanno implementato un meccanisco
 alternativo chiamato "Trust on First Use" (TOFU). Potete pensare a TOFU come
 "ad un approccio all fidicia simile ad SSH". In SSH, la prima volta che vi
@@ -877,8 +919,8 @@ SSH vi avviserà e si rifiuterà di connettersi, obbligandovi a prendere una
 decisione circa la fiducia che riponete nella nuova chiave. In modo simile,
 la prima volta che importate la chiave PGP di qualcuno, si assume sia valida.
 Se ad un certo punto GnuPG trova un'altra chiave con la stessa identità,
-entrambe, la vecchia e la nuova, verranno segnate come invalide e dovrete
-verificare manualmente quale tenere.
+entrambe, la vecchia e la nuova, verranno segnate per la verifica e dovrete
+controllare manualmente quale tenere.
 
 Vi raccomandiamo di usare il meccanisco TOFU+PGP (che è la nuova configurazione
 di base di GnuPG v2). Per farlo, aggiungete (o modificate) l'impostazione
@@ -886,64 +928,20 @@ di base di GnuPG v2). Per farlo, aggiungete (o modificate) l'impostazione
 
     trust-model tofu+pgp
 
-Come usare i keyserver in sicurezza
------------------------------------
-Se ottenete l'errore "No public key" quando cercate di validate il tag di
-qualcuno, allora dovreste cercare quella chiave usando un keyserver. È
-importante tenere bene a mente che non c'è alcuna garanzia che la chiave
-che avete recuperato da un keyserver PGP appartenga davvero alla persona
-reale -- è progettato così. Dovreste usare il Web of Trust per assicurarvi
-che la chiave sia valida.
+.. _it_kernel_org_trust_repository:
 
-Come mantenere il Web of Trust va oltre gli scopi di questo documento,
-semplicemente perché farlo come si deve richiede sia sforzi che perseveranza
-che tendono ad andare oltre al livello di interesse della maggior parte degli
-esseri umani. Qui di seguito alcuni rapidi suggerimenti per aiutarvi a ridurre
-il rischio di importare chiavi maligne.
+Usare il repositorio kernel.org per il web of trust
+---------------------------------------------------
 
-Primo, diciamo che avete provato ad eseguire ``git verify-tag`` ma restituisce
-un errore dicendo che la chiave non è stata trovata::
+Il progetto kernel.org mantiene un repositorio git con le chiavi pubbliche degli sviluppatori in alternativa alla replica dei server di chiavi che negli ultimi anni sono spariti. La documentazione completa su come impostare il repositorio come vostra sorgente di chiavi pubbliche può essere trovato qui:
 
-    $ git verify-tag sunxi-fixes-for-4.15-2
-    gpg: Signature made Sun 07 Jan 2018 10:51:55 PM EST
-    gpg:                using RSA key DA73759BF8619E484E5A3B47389A54219C0F2430
-    gpg:                issuer "wens@...org"
-    gpg: Can't check signature: No public key
+- `Kernel developer PGP Keyring`_
 
-Cerchiamo nel keyserver per maggiori informazioni sull'impronta digitale
-della chiave (l'impronta digitale, probabilmente, appartiene ad una
-sottochiave, dunque non possiamo usarla direttamente senza trovare prima
-l'ID della chiave primaria associata ad essa)::
+Se siete uno sviluppatore del kernel, per favore valutate l'idea di inviare la
+vostra chiave per l'inclusione in quel portachiavi.
 
-    $ gpg --search DA73759BF8619E484E5A3B47389A54219C0F2430
-    gpg: data source: hkp://keys.gnupg.net
-    (1) Chen-Yu Tsai <wens@...org>
-          4096 bit RSA key C94035C21B4F2AEB, created: 2017-03-14, expires: 2019-03-15
-    Keys 1-1 of 1 for "DA73759BF8619E484E5A3B47389A54219C0F2430".  Enter number(s), N)ext, or Q)uit > q
 
-Localizzate l'ID della chiave primaria, nel nostro esempio
-``C94035C21B4F2AEB``. Ora visualizzate le chiavi di Linus Torvalds
-che avete nel vostro portachiavi::
+If you are a kernel developer, please consider submitting your key for
+inclusion into that keyring.
 
-    $ gpg --list-key torvalds@kernel.org
-    pub   rsa2048 2011-09-20 [SC]
-          ABAF11C65A2970B130ABE3C479BE3E4300411886
-    uid           [ unknown] Linus Torvalds <torvalds@kernel.org>
-    sub   rsa2048 2011-09-20 [E]
-
-Poi, cercate un percorso affidabile da Linux Torvalds alla chiave che avete
-trovato con ``gpg --search`` usando la chiave sconosciuta.Per farlo potete usare
-diversi strumenti come https://github.com/mricon/wotmate,
-https://git.kernel.org/pub/scm/docs/kernel/pgpkeys.git/tree/graphs, e
-https://the.earth.li/~noodles/pathfind.html.
-
-Se trovate un paio di percorsi affidabili è un buon segno circa la validità
-della chiave. Ora, potete aggiungerla al vostro portachiavi dal keyserver::
-
-    $ gpg --recv-key C94035C21B4F2AEB
-
-Questa procedura non è perfetta, e ovviamente state riponendo la vostra
-fiducia nell'amministratore del servizio *PGP Pathfinder* sperando che non
-sia malintenzionato (infatti, questo va contro :ref:`it_devs_not_infra`).
-Tuttavia, se mantenete con cura la vostra rete di fiducia sarà un deciso
-miglioramento rispetto alla cieca fiducia nei keyserver.
+.. _`Kernel developer PGP Keyring`: https://korg.docs.kernel.org/pgpkeys.html

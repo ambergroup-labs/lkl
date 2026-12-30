@@ -10,7 +10,7 @@
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/of.h>
-#include <linux/of_device.h>
+#include <linux/platform_device.h>
 #include <linux/regulator/coupler.h>
 #include <linux/regulator/driver.h>
 #include <linux/regulator/of_regulator.h>
@@ -347,9 +347,9 @@ static int vctrl_init_vtable(struct platform_device *pdev,
 		return -EINVAL;
 	}
 
-	vctrl->vtable = devm_kcalloc(&pdev->dev, rdesc->n_voltages,
-				     sizeof(struct vctrl_voltage_table),
-				     GFP_KERNEL);
+	vctrl->vtable = devm_kzalloc_objs(&pdev->dev,
+					  struct vctrl_voltage_table,
+					  rdesc->n_voltages);
 	if (!vctrl->vtable)
 		return -ENOMEM;
 
@@ -451,8 +451,7 @@ static int vctrl_probe(struct platform_device *pdev)
 	int ctrl_uV;
 	int ret;
 
-	vctrl = devm_kzalloc(&pdev->dev, sizeof(struct vctrl_data),
-			     GFP_KERNEL);
+	vctrl = devm_kzalloc_obj(&pdev->dev, struct vctrl_data);
 	if (!vctrl)
 		return -ENOMEM;
 
@@ -543,6 +542,7 @@ static struct platform_driver vctrl_driver = {
 	.probe		= vctrl_probe,
 	.driver		= {
 		.name		= "vctrl-regulator",
+		.probe_type	= PROBE_PREFER_ASYNCHRONOUS,
 		.of_match_table = of_match_ptr(vctrl_of_match),
 	},
 };

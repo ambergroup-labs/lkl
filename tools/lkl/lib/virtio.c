@@ -78,9 +78,12 @@ static inline void virtio_set_avail_event(struct virtio_queue *q, uint16_t val)
 
 static inline void virtio_deliver_irq(struct virtio_dev *dev)
 {
-	dev->int_status |= VIRTIO_MMIO_INT_VRING;
-	/* Make sure all memory writes before are visible to the driver. */
-	__sync_synchronize();
+	/*
+	 * Atomic against the driver's InterruptACK, and a release of the used
+	 * ring written before: a driver whose ACK sees this bit also sees the
+	 * used index (there is no barrier between them otherwise).
+	 */
+	__atomic_fetch_or(&dev->int_status, VIRTIO_MMIO_INT_VRING, __ATOMIC_SEQ_CST);
 	lkl_trigger_irq(dev->irq);
 }
 
@@ -383,7 +386,7 @@ static int virtio_read(void *data, int offset, void *res, int size)
 		val = dev->queue[dev->queue_sel].ready;
 		break;
 	case VIRTIO_MMIO_INTERRUPT_STATUS:
-		val = dev->int_status;
+		val = __atomic_load_n(&dev->int_status, __ATOMIC_SEQ_CST);
 		break;
 	case VIRTIO_MMIO_STATUS:
 		val = dev->status;
@@ -405,7 +408,7 @@ static inline void set_ptr_low(void **ptr, uint32_t val)
 	uint64_t tmp = (uintptr_t)*ptr;
 
 	tmp = (tmp & 0xFFFFFFFF00000000) | val;
-	*ptr = (void *)(long)tmp;
+	*ptr = (void *)(lkl_long_t)tmp;
 }
 
 static inline void set_ptr_high(void **ptr, uint32_t val)
@@ -413,7 +416,7 @@ static inline void set_ptr_high(void **ptr, uint32_t val)
 	uint64_t tmp = (uintptr_t)*ptr;
 
 	tmp = (tmp & 0x00000000FFFFFFFF) | ((uint64_t)val << 32);
-	*ptr = (void *)(long)tmp;
+	*ptr = (void *)(lkl_long_t)tmp;
 }
 
 static inline void set_status(struct virtio_dev *dev, uint32_t val)
@@ -474,7 +477,16 @@ static int virtio_write(void *data, int offset, void *res, int size)
 		virtio_process_queue(dev, val);
 		break;
 	case VIRTIO_MMIO_INTERRUPT_ACK:
-		dev->int_status = 0;
+		/*
+		 * Clear only the events the driver acknowledges (VIRTIO 1.2,
+		 * 4.2.2 and 4.2.2.1), atomically against the device setting
+		 * new ones, and order the driver's later loads (vm_interrupt
+		 * checks the rings after this write) after it: this MMIO
+		 * access is a plain call, not a trap that serializes the CPU.
+		 * Otherwise an answer whose bit is set between the driver's
+		 * read of InterruptStatus and this write can be lost.
+		 */
+		__atomic_fetch_and(&dev->int_status, ~val, __ATOMIC_SEQ_CST);
 		break;
 	case VIRTIO_MMIO_STATUS:
 		set_status(dev, val);
@@ -524,7 +536,7 @@ int virtio_dev_setup(struct virtio_dev *dev, int queues, int num_max)
 	int avail, mmio_size;
 	int i;
 	int num_bytes;
-	int ret;
+	int ret = -LKL_ENOMEM;
 
 	dev->irq = lkl_get_free_irq("virtio");
 	if (dev->irq < 0)
@@ -535,7 +547,7 @@ int virtio_dev_setup(struct virtio_dev *dev, int queues, int num_max)
 		BIT(LKL_VIRTIO_RING_F_EVENT_IDX);
 	dev->queue = lkl_host_ops.mem_alloc(qsize);
 	if (!dev->queue)
-		return -LKL_ENOMEM;
+		goto out_put_irq;
 
 	memset(dev->queue, 0, qsize);
 	for (i = 0; i < queues; i++)
@@ -543,79 +555,49 @@ int virtio_dev_setup(struct virtio_dev *dev, int queues, int num_max)
 
 	mmio_size = VIRTIO_MMIO_CONFIG + dev->config_len;
 	dev->base = register_iomem(dev, mmio_size, &virtio_ops);
-	if (!dev->base) {
-		lkl_host_ops.mem_free(dev->queue);
-		return -LKL_ENOMEM;
-	}
+	if (!dev->base)
+		goto out_free_queue;
 
 	if (!lkl_is_running()) {
 		avail = sizeof(lkl_virtio_devs) - (devs - lkl_virtio_devs);
 		num_bytes = snprintf(devs, avail, " virtio_mmio.device=%d@0x%"PRIxPTR":%d",
 				     mmio_size, (uintptr_t) dev->base, dev->irq);
-		if (num_bytes < 0 || num_bytes >= avail) {
-			lkl_put_irq(dev->irq, "virtio");
-			unregister_iomem(dev->base);
-			lkl_host_ops.mem_free(dev->queue);
-			return -LKL_ENOMEM;
-		}
+		if (num_bytes < 0 || num_bytes >= avail)
+			goto out_unregister_iomem;
 		devs += num_bytes;
 		dev->virtio_mmio_id = lkl_num_virtio_boot_devs++;
 	} else {
 		ret =
-		    lkl_sys_virtio_mmio_device_add((long)dev->base, mmio_size,
+		    lkl_sys_virtio_mmio_device_add((lkl_long_t)dev->base, mmio_size,
 						   dev->irq);
 		if (ret < 0) {
 			lkl_printf("can't register mmio device\n");
-			return -1;
+			goto out_unregister_iomem;
 		}
 		dev->virtio_mmio_id = lkl_num_virtio_boot_devs + ret;
 	}
 
 	return 0;
+
+out_unregister_iomem:
+	unregister_iomem(dev->base);
+out_free_queue:
+	lkl_host_ops.mem_free(dev->queue);
+out_put_irq:
+	lkl_put_irq(dev->irq, "virtio");
+	return ret;
 }
 
 int virtio_dev_cleanup(struct virtio_dev *dev)
 {
-	char devname[100];
-	long fd, ret;
-	long mount_ret;
+	if (lkl_is_running()) {
+		lkl_long_t ret;
 
-	if (!lkl_is_running())
-		goto skip_unbind;
-
-	mount_ret = lkl_mount_fs("sysfs");
-	if (mount_ret < 0)
-		return mount_ret;
-
-	if (dev->virtio_mmio_id >= virtio_get_num_bootdevs())
-		ret = snprintf(devname, sizeof(devname), "virtio-mmio.%d.auto",
-			       dev->virtio_mmio_id - virtio_get_num_bootdevs());
-	else
-		ret = snprintf(devname, sizeof(devname), "virtio-mmio.%d",
-			       dev->virtio_mmio_id);
-	if (ret < 0 || (size_t) ret >= sizeof(devname))
-		return -LKL_ENOMEM;
-
-	fd = lkl_sys_open("/sysfs/bus/platform/drivers/virtio-mmio/unbind",
-			  LKL_O_WRONLY, 0);
-	if (fd < 0)
-		return fd;
-
-	ret = lkl_sys_write(fd, devname, strlen(devname));
-	if (ret < 0)
-		return ret;
-
-	ret = lkl_sys_close(fd);
-	if (ret < 0)
-		return ret;
-
-	if (mount_ret == 0) {
-		ret = lkl_sys_umount("/sysfs", 0);
+		ret = lkl_sys_virtio_mmio_device_remove((lkl_ulong_t)dev->base);
 		if (ret < 0)
 			return ret;
 	}
 
-skip_unbind:
 	lkl_put_irq(dev->irq, "virtio");
 	unregister_iomem(dev->base);
 	lkl_host_ops.mem_free(dev->queue);

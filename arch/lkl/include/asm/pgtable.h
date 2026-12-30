@@ -1,13 +1,14 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 #ifndef _LKL_PGTABLE_H
 #define _LKL_PGTABLE_H
-#include <asm/page.h>
-#include <asm-generic/4level-fixup.h>
-//#include <asm/pgtable-types.h>
+
 /*
  * (C) Copyright 2000-2002, Greg Ungerer <gerg@snapgear.com>
  */
 
-//#include <linux/slab.h>
+#ifndef CONFIG_MMU
+#include <asm/page.h>
+#include <asm-generic/pgtable-nopud.h>
 #include <asm/processor.h>
 #include <asm/io.h>
 
@@ -37,13 +38,7 @@ void paging_init(void);
  * ZERO_PAGE is a global shared page that is always zero: used
  * for zero-mapped memory areas etc..
  */
-extern void *empty_zero_page;
-#define ZERO_PAGE(vaddr)	(virt_to_page(empty_zero_page))
 
-/*
- * No page table caches to initialise.
- */
-//#define pgtable_cache_init()	do { } while (0)
 
 /*
  * All 32bit addresses are effectively valid for vmalloc...
@@ -54,8 +49,11 @@ extern void *empty_zero_page;
 #define	KMAP_START		0
 #define	KMAP_END		0xffffffff
 
-#include <linux/pgtable.h>
+#define PTRS_PER_PTE 0
+#define PTRS_PER_PMD 0
 
-#define check_pgt_cache()	do { } while (0)
+#else
+#include <asm/pgtable-mmu-3level.h>
+#endif /* CONFIG_MMU */
 
 #endif

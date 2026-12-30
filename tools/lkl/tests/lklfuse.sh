@@ -3,53 +3,45 @@
 script_dir=$(cd $(dirname ${BASH_SOURCE:-$0}); pwd)
 
 source $script_dir/test.sh
+source $script_dir/fs.sh
 
 cleanup()
 {
-    set -e
-
-    sleep 1
-    fusermount -u $dir
-    rm $file
-    rmdir $dir
+    umount_cmd=$(lkl_test_cmd 'which fusermount3 || which fusermount')
+    if [ -n "$umount_cmd" ]; then
+        lkl_test_cmd $umount_cmd -u $dir
+    else
+        lkl_test_cmd umount $dir
+    fi
+    cleanfsimg
+    lkl_test_cmd rmdir $dir
 }
 
-
-# $1 - disk image
-# $2 - fstype
-function prepfs()
-{
-    set -e
-
-    dd if=/dev/zero of=$1 bs=1024 count=102400
-
-    yes | mkfs.$2 $1
-}
-
-# $1 - disk image
-# $2 - mount point
-# $3 - filesystem type
+# $1 - filesystem type
 lklfuse_mount()
 {
-    ${script_dir}/../lklfuse $1 $2 -o type=$3
+    dir=$(lkl_test_cmd mktemp -d mnt-XXXX)
+    export_vars dir
+    lkl_test_exec ${script_dir}/../lklfuse $file $dir -o type=$1,lock=$file
 }
 
-# $1 - mount point
 lklfuse_basic()
 {
     set -e
 
-    cd $1
-    touch a
-    if ! [ -e ]; then exit 1; fi
-    rm a
-    mkdir a
-    if ! [ -d ]; then exit 1; fi
-    rmdir a
+    lkl_test_cmd touch $dir/a
+    lkl_test_cmd test -e $dir/a
+    lkl_test_cmd rm $dir/a
+    lkl_test_cmd "printf first > $dir/a"
+    lkl_test_cmd "printf second >> $dir/a"
+    lkl_test_cmd "test \"\$(cat $dir/a)\" = firstsecond"
+    lkl_test_cmd rm $dir/a
+    lkl_test_cmd mkdir $dir/a
+    lkl_test_cmd test -d $dir/a
+    lkl_test_cmd rmdir $dir/a
 }
 
-# $1 - dir
-# $2 - filesystem type
+# $1 - filesystem type
 lklfuse_stressng()
 {
     set -e
@@ -59,15 +51,32 @@ lklfuse_stressng()
         return $TEST_SKIP
     fi
 
-    cd $1
+    cd $dir
 
-    if [ "$2" = "vfat" ]; then
+    if [ "$1" = "vfat" ]; then
         exclude="chmod,filename,link,mknod,symlink,xattr"
     fi
 
     stress-ng --class filesystem --all 0 --timeout 10 \
 	      --exclude fiemap,$exclude --fallocate-bytes 10m \
 	      --sync-file-bytes 10m
+}
+
+# $1 - filesystem type
+lklfuse_lock_conflict()
+{
+    local ret=$TEST_FAILURE unused_mnt=$(lkl_test_cmd mktemp -d)
+
+    set +e
+    # assume lklfuse already running with same lock file, causing lock conflict
+    if [ -n "$BSD_WDIR" ]; then
+        lkl_test_cmd $BSD_WDIR/lklfuse -f $file $unused_mnt -o type=$1,lock=$file
+    else
+        lkl_test_exec ${script_dir}/../lklfuse -f $file $unused_mnt -o type=$1,lock=$file
+    fi
+    [ $? -eq 2 ] && ret=$TEST_SUCCESS
+    lkl_test_cmd rmdir "$unused_mnt"
+    return $ret
 }
 
 if [ "$1" = "-t" ]; then
@@ -80,30 +89,33 @@ if [ -z "$fstype" ]; then
     fstype="ext4"
 fi
 
-if ! [ -x $script_dir/../lklfuse ]; then
+if [ "$LKL_HOST_CONFIG_FUSE" != "y" ]; then
     lkl_test_plan 0 "lklfuse.sh $fstype"
     echo "lklfuse not available"
     exit 0
 fi
 
-if ! [ -e /dev/fuse ]; then
+if ! QUIET=1 lkl_test_cmd test -e /dev/fuse; then
     lkl_test_plan 0 "lklfuse.sh $fstype"
     echo "/dev/fuse not available"
     exit 0
 fi
 
-
-file=`mktemp`
-dir=`mktemp -d`
+if [ -z $(which mkfs.$fstype) ]; then
+    lkl_test_plan 0 "lklfuse.sh $fstype"
+    echo "mkfs.$fstype not available"
+    exit 0
+fi
 
 trap cleanup EXIT
 
-lkl_test_plan 4 "lklfuse $fstype"
+lkl_test_plan 5 "lklfuse $fstype"
 
-lkl_test_run 1 prepfs $file $fstype
-lkl_test_run 2 lklfuse_mount $file $dir $fstype
-lkl_test_run 3 lklfuse_basic $dir
+lkl_test_run 1 prepfsimg $fstype
+lkl_test_run 2 lklfuse_mount $fstype
+lkl_test_run 3 lklfuse_basic
 # stress-ng returns 2 with no apparent failures so skip it for now
-#lkl_test_run 4 lklfuse_stressng $dir $fstype
+#lkl_test_run 4 lklfuse_stressng $fstype
+lkl_test_run 4 lklfuse_lock_conflict $fstype
 trap : EXIT
-lkl_test_run 4 cleanup
+lkl_test_run 5 cleanup

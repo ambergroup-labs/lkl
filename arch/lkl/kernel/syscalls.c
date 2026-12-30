@@ -19,13 +19,16 @@
 static asmlinkage long sys_virtio_mmio_device_add(long base, long size,
 						  unsigned int irq);
 
+static asmlinkage long sys_new_thread_group_leader(void);
+static asmlinkage long sys_virtio_mmio_device_remove(unsigned long base);
+
 typedef long (*syscall_handler_t)(long arg1, ...);
 
 #undef __SYSCALL
-#define __SYSCALL(nr, sym) [nr] = (syscall_handler_t)sym,
+#define __SYSCALL(nr, sym)[nr] = sym,
 
-syscall_handler_t syscall_table[__NR_syscalls] = {
-	[0 ... __NR_syscalls - 1] =  (syscall_handler_t)sys_ni_syscall,
+void *syscall_table[__NR_syscalls] = {
+	[0 ... __NR_syscalls - 1] =  sys_ni_syscall,
 #include <asm/unistd.h>
 
 #if __BITS_PER_LONG == 32
@@ -36,12 +39,13 @@ syscall_handler_t syscall_table[__NR_syscalls] = {
 static long run_syscall(long no, long *params)
 {
 	long ret;
+	syscall_handler_t handler = (syscall_handler_t)syscall_table[no];
 
 	if (no < 0 || no >= __NR_syscalls)
 		return -ENOSYS;
 
-	ret = syscall_table[no](params[0], params[1], params[2], params[3],
-				params[4], params[5]);
+	ret = handler(params[0], params[1], params[2], params[3], params[4],
+		      params[5]);
 
 	task_work_run();
 
@@ -55,13 +59,17 @@ static long run_syscall(long no, long *params)
 static int host_task_id;
 static struct task_struct *host0;
 
-static int new_host_task(struct task_struct **task)
+static int new_host_task(struct task_struct **task, int new_tg_leader)
 {
 	pid_t pid;
+	unsigned long flags = CLONE_FLAGS;
 
 	switch_to_host_task(host0);
 
-	pid = kernel_thread(host_task_stub, NULL, CLONE_FLAGS);
+	if (new_tg_leader)
+		flags &= ~CLONE_THREAD;
+
+	pid = kernel_thread(host_task_stub, NULL, NULL, flags);
 	if (pid < 0)
 		return pid;
 
@@ -108,7 +116,7 @@ long lkl_syscall(long no, long *params)
 	if (lkl_ops->tls_get) {
 		task = lkl_ops->tls_get(task_key);
 		if (!task) {
-			ret = new_host_task(&task);
+			ret = new_host_task(&task, no == __NR_new_thread_group_leader);
 			if (ret)
 				goto out;
 			lkl_ops->tls_set(task_key, task);
@@ -164,13 +172,22 @@ int syscalls_init(void)
 	set_thread_flag(TIF_HOST_THREAD);
 	host0 = current;
 
+	// Reap zombie host tasks spawned as new thread group leaders via
+	// new_thread_group_leader syscall (otherwise the dead task resources
+	// such as `struct task_struct` won't be reclaimed by kernel).
+	// TODO: currently LKL doesn't support thread signal handling in
+	// user-space, thus, it's safe to ignore this signal here. However,
+	// if user-space signal handling is implemented in future we might want
+	// to remove the line of code below to let user-space handle SIGCHLD.
+	kernel_sigaction(SIGCHLD, SIG_IGN);
+
 	if (lkl_ops->tls_alloc) {
 		task_key = lkl_ops->tls_alloc(del_host_task);
 		if (!task_key)
 			return -1;
 	}
 
-	if (kernel_thread(idle_host_task_loop, NULL, CLONE_FLAGS) < 0) {
+	if (kernel_thread(idle_host_task_loop, NULL, NULL, CLONE_FLAGS) < 0) {
 		if (lkl_ops->tls_free)
 			lkl_ops->tls_free(task_key);
 		return -1;
@@ -238,4 +255,39 @@ exit_device_put:
 	platform_device_put(pdev);
 
 	return ret;
+}
+
+static int match_virtio_mmio(struct device *dev, const void *data)
+{
+	struct platform_device *pdev = to_platform_device(dev);
+	struct resource *res;
+
+	if (strcmp(pdev->name, "virtio-mmio"))
+		return 0;
+
+	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	return res && res->start == *(const unsigned long *)data;
+}
+
+SYSCALL_DEFINE1(virtio_mmio_device_remove, unsigned long, base)
+{
+	struct device *dev;
+
+	/* Boot and hotplug devices share the same MMIO address space. */
+	dev = bus_find_device(&platform_bus_type, NULL, &base, match_virtio_mmio);
+	if (!dev)
+		return -ENODEV;
+
+	platform_device_unregister(to_platform_device(dev));
+	put_device(dev);
+	return 0;
+}
+
+SYSCALL_DEFINE0(new_thread_group_leader)
+{
+	// No-op here -- actual handling is done in lkl_syscall routine.
+	if (current->tgid == current->pid)
+		return 0;
+	else
+		return -1;
 }

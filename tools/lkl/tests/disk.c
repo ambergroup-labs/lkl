@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <lkl.h>
 #include <lkl_host.h>
-#ifndef __MINGW32__
+#if !defined(__MSYS__) && !defined(__MINGW32__)
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <sys/ioctl.h>
@@ -37,7 +37,7 @@ static int disk_id = -1;
 
 int lkl_test_disk_add(void)
 {
-#ifdef __MINGW32__
+#if defined(__MSYS__) || defined(__MINGW32__)
 	disk.handle = CreateFile(cla.disk, GENERIC_READ | GENERIC_WRITE,
 			       0, NULL, OPEN_EXISTING, 0, NULL);
 	if (!disk.handle)
@@ -56,14 +56,14 @@ int lkl_test_disk_add(void)
 	goto out;
 
 out_close:
-#ifdef __MINGW32__
+#if defined(__MSYS__) || defined(__MINGW32__)
 	CloseHandle(disk.handle);
 #else
 	close(disk.fd);
 #endif
 
 out_unlink:
-#ifdef __MINGW32__
+#if defined(__MSYS__) || defined(__MINGW32__)
 	DeleteFile(cla.disk);
 #else
 	unlink(cla.disk);
@@ -84,7 +84,7 @@ int lkl_test_disk_remove(void)
 
 	ret = lkl_disk_remove(disk);
 
-#ifdef __MINGW32__
+#if defined(__MSYS__) || defined(__MINGW32__)
 	CloseHandle(disk.handle);
 #else
 	close(disk.fd);
@@ -104,13 +104,13 @@ LKL_TEST_CALL(mount_dev, lkl_mount_dev, 0, disk_id, cla.partition, cla.fstype,
 
 static int lkl_test_umount_dev(void)
 {
-	long ret, ret2;
+	lkl_long_t ret, ret2;
 
 	ret = lkl_sys_chdir("/");
 
 	ret2 = lkl_umount_dev(disk_id, cla.partition, 0, 1000);
 
-	lkl_test_logf("%ld %ld", ret, ret2);
+	lkl_test_logf("%lld %lld", (long long)ret, (long long)ret2);
 
 	if (!ret && !ret2)
 		return TEST_SUCCESS;
@@ -126,7 +126,7 @@ static int lkl_test_opendir(void)
 
 	dir = lkl_opendir(mnt_point, &err);
 
-	lkl_test_logf("lkl_opedir(%s) = %d %s\n", mnt_point, err,
+	lkl_test_logf("lkl_opendir(%s) = %d %s\n", mnt_point, err,
 		      lkl_strerror(err));
 
 	if (err == 0)
@@ -158,8 +158,7 @@ static int lkl_test_readdir(void)
 
 LKL_TEST_CALL(closedir, lkl_closedir, 0, dir);
 LKL_TEST_CALL(chdir_mnt_point, lkl_sys_chdir, 0, mnt_point);
-LKL_TEST_CALL(start_kernel, lkl_start_kernel, 0, &lkl_host_ops,
-	     "mem=16M loglevel=8");
+LKL_TEST_CALL(start_kernel, lkl_start_kernel, 0, "mem=32M loglevel=8");
 LKL_TEST_CALL(stop_kernel, lkl_sys_halt, 0);
 
 struct lkl_test tests[] = {
@@ -178,11 +177,27 @@ struct lkl_test tests[] = {
 
 int main(int argc, const char **argv)
 {
+	int ret;
+
 	if (parse_args(argc, argv, args) < 0)
 		return -1;
 
+	if (!cla.disk || !cla.fstype) {
+		fprintf(stderr, "disk and type parameters required.\n");
+		return -1;
+	}
+
 	lkl_host_ops.print = lkl_test_log;
 
-	return lkl_test_run(tests, sizeof(tests)/sizeof(struct lkl_test),
-			    "disk %s", cla.fstype);
+	if (lkl_init(&lkl_host_ops) < 0) {
+		printf("%s\n", lkl_test_get_log());
+		return 1;
+	}
+
+	ret = lkl_test_run(tests, sizeof(tests)/sizeof(struct lkl_test),
+			"disk %s", cla.fstype);
+
+	lkl_cleanup();
+
+	return ret;
 }

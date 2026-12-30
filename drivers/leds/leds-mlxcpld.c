@@ -32,7 +32,6 @@
  * POSSIBILITY OF SUCH DAMAGE.
  */
 
-#include <linux/acpi.h>
 #include <linux/device.h>
 #include <linux/dmi.h>
 #include <linux/hwmon.h>
@@ -40,7 +39,6 @@
 #include <linux/io.h>
 #include <linux/leds.h>
 #include <linux/module.h>
-#include <linux/mod_devicetable.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
 
@@ -77,7 +75,7 @@ struct mlxcpld_param {
 
 /**
  * struct mlxcpld_led_priv - LED private data:
- * @cled: LED class device instance
+ * @cdev: LED class device instance
  * @param: LED CPLD access parameters
 **/
 struct mlxcpld_led_priv {
@@ -329,10 +327,8 @@ static int mlxcpld_led_config(struct device *dev,
 	int i;
 	int err;
 
-	cpld->pled = devm_kcalloc(dev,
-				  cpld->num_led_instances,
-				  sizeof(struct mlxcpld_led_priv),
-				  GFP_KERNEL);
+	cpld->pled = devm_kzalloc_objs(dev, struct mlxcpld_led_priv,
+				       cpld->num_led_instances);
 	if (!cpld->pled)
 		return -ENOMEM;
 
@@ -365,8 +361,7 @@ static int __init mlxcpld_led_probe(struct platform_device *pdev)
 	enum mlxcpld_led_platform_types mlxcpld_led_plat =
 					mlxcpld_led_platform_check_sys_type();
 
-	mlxcpld_led = devm_kzalloc(&pdev->dev, sizeof(*mlxcpld_led),
-				   GFP_KERNEL);
+	mlxcpld_led = devm_kzalloc_obj(&pdev->dev, *mlxcpld_led);
 	if (!mlxcpld_led)
 		return -ENOMEM;
 

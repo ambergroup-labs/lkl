@@ -1,13 +1,13 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 #ifndef _ASM_LKL_SYSCALL_H
 #define _ASM_LKL_SYSCALL_H
 
-static inline int syscall_get_arch(struct task_struct *task)
+static inline int
+syscall_get_arch(struct task_struct *task)
 {
-	//if (is_compat_thread(task_thread_info(task)))
-	//	return AUDIT_ARCH_ARM;
-
-	//return AUDIT_ARCH_AARCH64;
 	return 0;
 }
+
+#include <asm-generic/syscall.h>
 
 #endif /* _ASM_LKL_SYSCALL_H */

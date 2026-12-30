@@ -13,7 +13,6 @@
 #include <linux/interrupt.h>
 #include <linux/of.h>
 #include <linux/of_irq.h>
-#include <linux/of_gpio.h>
 #include <linux/hsi/ssi_protocol.h>
 
 static unsigned int pm = 1;
@@ -75,8 +74,7 @@ static int nokia_modem_gpio_probe(struct device *dev)
 	struct nokia_modem_device *modem = dev_get_drvdata(dev);
 	int gpio_count, gpio_name_count, i, err;
 
-	gpio_count = of_gpio_count(np);
-
+	gpio_count = gpiod_count(dev, NULL);
 	if (gpio_count < 0) {
 		dev_err(dev, "missing gpios: %d\n", gpio_count);
 		return gpio_count;
@@ -89,8 +87,7 @@ static int nokia_modem_gpio_probe(struct device *dev)
 		return -EINVAL;
 	}
 
-	modem->gpios = devm_kcalloc(dev, gpio_count, sizeof(*modem->gpios),
-				    GFP_KERNEL);
+	modem->gpios = devm_kzalloc_objs(dev, *modem->gpios, gpio_count);
 	if (!modem->gpios)
 		return -ENOMEM;
 
@@ -140,7 +137,7 @@ static int nokia_modem_probe(struct device *dev)
 		return -ENXIO;
 	}
 
-	modem = devm_kzalloc(dev, sizeof(*modem), GFP_KERNEL);
+	modem = devm_kzalloc_obj(dev, *modem);
 	if (!modem)
 		return -ENOMEM;
 
@@ -159,11 +156,8 @@ static int nokia_modem_probe(struct device *dev)
 			do_nokia_modem_rst_ind_tasklet, (unsigned long)modem);
 	err = devm_request_irq(dev, irq, nokia_modem_rst_ind_isr,
 				pflags, "modem_rst_ind", modem);
-	if (err < 0) {
-		dev_err(dev, "Request rst_ind irq(%d) failed (flags %d)\n",
-								irq, pflags);
+	if (err < 0)
 		return err;
-	}
 	enable_irq_wake(irq);
 
 	if (pm) {

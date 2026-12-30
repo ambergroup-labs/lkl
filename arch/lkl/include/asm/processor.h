@@ -1,6 +1,8 @@
 #ifndef _ASM_LKL_PROCESSOR_H
 #define _ASM_LKL_PROCESSOR_H
 
+#include <linux/irqflags.h>
+
 struct task_struct;
 
 static inline void cpu_relax(void)
@@ -21,10 +23,6 @@ static inline unsigned long thread_saved_pc(struct task_struct *tsk)
 	return 0;
 }
 
-static inline void release_thread(struct task_struct *dead_task)
-{
-}
-
 static inline void prepare_to_copy(struct task_struct *tsk)
 {
 }
@@ -38,10 +36,6 @@ static inline void flush_thread(void)
 {
 }
 
-//static inline void trap_init(void)
-//{
-//}
-
 struct thread_struct { };
 
 #define INIT_THREAD { }
@@ -50,7 +44,16 @@ struct thread_struct { };
 
 /* We don't have strict user/kernel spaces */
 #define TASK_SIZE ((unsigned long)-1)
+#ifndef CONFIG_MMU
 #define TASK_UNMAPPED_BASE	0
+#else
+#define TASK_UNMAPPED_BASE	CONFIG_LKL_TASK_UNMAPPED_BASE
+#define STACK_TOP			(CONFIG_LKL_MEMORY_START - 16 * PAGE_SIZE)
+#define STACK_TOP_MAX		STACK_TOP
+
+static inline void start_thread(struct pt_regs *regs, unsigned long entry,
+			 unsigned long stack) {}
+#endif // CONFIG_MMU
 
 #define KSTK_EIP(tsk)	(0)
 #define KSTK_ESP(tsk)	(0)

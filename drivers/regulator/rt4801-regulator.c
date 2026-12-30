@@ -180,7 +180,7 @@ static int rt4801_probe(struct i2c_client *i2c)
 	struct regmap *regmap;
 	int i;
 
-	priv = devm_kzalloc(&i2c->dev, sizeof(*priv), GFP_KERNEL);
+	priv = devm_kzalloc_obj(&i2c->dev, *priv);
 	if (!priv)
 		return -ENOMEM;
 
@@ -239,9 +239,10 @@ MODULE_DEVICE_TABLE(of, rt4801_of_id);
 static struct i2c_driver rt4801_driver = {
 	.driver = {
 		.name = "rt4801",
+		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 		.of_match_table = of_match_ptr(rt4801_of_id),
 	},
-	.probe_new = rt4801_probe,
+	.probe = rt4801_probe,
 };
 module_i2c_driver(rt4801_driver);
 

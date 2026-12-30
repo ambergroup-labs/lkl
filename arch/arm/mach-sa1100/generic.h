@@ -30,9 +30,6 @@ struct resource;
 void sa11x0_register_mtd(struct flash_platform_data *flash,
 			 struct resource *res, int nr);
 
-struct irda_platform_data;
-void sa11x0_register_irda(struct irda_platform_data *irda);
-
 struct mcp_plat_data;
 void sa11x0_ppc_configure_mcp(void);
 void sa11x0_register_mcp(struct mcp_plat_data *data);
@@ -50,6 +47,9 @@ int sa11xx_clk_init(void);
 
 struct gpiod_lookup_table;
 void sa11x0_register_pcmcia(int socket, struct gpiod_lookup_table *);
+
+struct software_node;
+extern const struct software_node sa1100_gpiochip_node;
 
 struct fixed_voltage_config;
 struct regulator_consumer_supply;

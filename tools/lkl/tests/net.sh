@@ -23,11 +23,20 @@ cleanup_backend()
         ;;
     "loopback")
         ;;
+    "wintap")
+        ;;
+    "slirp")
+        ;;
     esac
 }
 
 get_test_ip()
 {
+    # skip if we don't explicitly allow testing on live host network
+    if [ -z "$LKL_TEST_ON_LIVE_HOST_NETWORK" ]; then
+        echo "LKL_TEST_ON_LIVE_HOST_NETWORK is not set, skipping test"
+        return $TEST_SKIP
+    fi
     # DHCP test parameters
     TEST_HOST=8.8.8.8
     HOST_IF=$(lkl_test_cmd ip route get $TEST_HOST | head -n1 |cut -d ' ' -f5)
@@ -49,8 +58,9 @@ setup_backend()
     set -e
 
     if [ "$LKL_HOST_CONFIG_POSIX" != "y" ] &&
-       [ "$1" != "loopback" ]; then
-        echo "not a posix environment"
+           [ "$LKL_HOST_CONFIG_NT" != "y" ] &&
+           [ "$1" != "loopback" ]; then
+        echo "not a posix or windows environment"
         return $TEST_SKIP
     fi
 
@@ -58,6 +68,9 @@ setup_backend()
     "loopback")
         ;;
     "pipe")
+        if [ -n "$LKL_HOST_CONFIG_NT" ]; then
+            return $TEST_SKIP
+        fi
         if [ -z $(lkl_test_cmd which mkfifo) ]; then
             echo "no mkfifo command"
             return $TEST_SKIP
@@ -71,6 +84,9 @@ setup_backend()
         export_vars work_dir fifo1 fifo2
         ;;
     "tap")
+        if [ -n "$LKL_HOST_CONFIG_NT" ]; then
+            return $TEST_SKIP
+        fi
         tap_prepare
         if ! lkl_test_cmd test -c /dev/net/tun; then
             if [ -z "$LKL_HOST_CONFIG_BSD" ]; then
@@ -105,9 +121,28 @@ setup_backend()
             return $TEST_SKIP
         fi
         ;;
+    "wintap")
+        if [ -z $LKL_HOST_CONFIG_NT64 ]; then
+            echo "skipping on non-windows 64-bits host"
+            return $TEST_SKIP
+        fi
+        if ! command -v netsh > /dev/null; then
+            echo "no netsh command (running under wine?)"
+            return $TEST_SKIP
+        fi
+        netsh interface ip set address \
+	      "OpenVPN TAP-Windows6" static $(ip_host) 255.255.255.0 0.0.0.0
+        netsh advfirewall set allprofiles state off
+        ;;
+    "slirp")
+        if [ -z "$LKL_HOST_CONFIG_VIRTIO_NET_SLIRP" ]; then
+            echo "slirp not configured"
+            return $TEST_SKIP
+        fi
+        ;;
     *)
         echo "don't know how to setup backend $1"
-        return $TEST_FAILED
+        return $TEST_FAILURE
         ;;
     esac
 }
@@ -154,6 +189,17 @@ run_tests()
                       --ifname dpdk0 \
                       --ip $(ip_lkl) --netmask-len $TEST_IP_NETMASK \
                       --dst $(ip_host)
+        ;;
+    "wintap")
+        lkl_test_exec $script_dir/net-test --backend wintap \
+                      --ifname tap0 \
+                      --ip $(ip_lkl) --netmask-len $TEST_IP_NETMASK \
+                      --dst $(ip_host) --sleep 10
+        ;;
+    "slirp")
+        lkl_test_exec $script_dir/net-test --backend slirp \
+                      --ip 10.0.2.15 --netmask-len 24 \
+                      --gateway 10.0.2.2 --dst 10.0.2.2
         ;;
     esac
 }

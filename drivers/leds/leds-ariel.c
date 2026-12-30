@@ -7,8 +7,8 @@
 
 #include <linux/module.h>
 #include <linux/leds.h>
+#include <linux/platform_device.h>
 #include <linux/regmap.h>
-#include <linux/of_platform.h>
 
 enum ec_index {
 	EC_BLUE_LED	= 0x01,
@@ -91,7 +91,7 @@ static int ariel_led_probe(struct platform_device *pdev)
 	if (!ec_ram)
 		return -ENODEV;
 
-	leds = devm_kcalloc(dev, NLEDS, sizeof(*leds), GFP_KERNEL);
+	leds = devm_kzalloc_objs(dev, *leds, NLEDS);
 	if (!leds)
 		return -ENOMEM;
 

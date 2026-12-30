@@ -1,11 +1,13 @@
+// SPDX-License-Identifier: GPL-2.0
+#ifdef __MINGW32__
+#include <ws2tcpip.h>
+#endif
 #include <string.h>
 #include <stdio.h>
 #include "endian.h"
 #include <lkl_host.h>
 
 #ifdef __MINGW32__
-#include <ws2tcpip.h>
-
 int lkl_inet_pton(int af, const char *src, void *dst)
 {
 	struct addrinfo hint, *res = NULL;
@@ -39,18 +41,10 @@ int lkl_inet_pton(int af, const char *src, void *dst)
 }
 #endif
 
-static inline void set_sockaddr(struct lkl_sockaddr_in *sin, unsigned int addr,
-				unsigned short port)
-{
-	sin->sin_family = LKL_AF_INET;
-	sin->sin_addr.lkl_s_addr = addr;
-	sin->sin_port = port;
-}
-
 static inline int ifindex_to_name(int sock, struct lkl_ifreq *ifr, int ifindex)
 {
 	ifr->lkl_ifr_ifindex = ifindex;
-	return lkl_sys_ioctl(sock, LKL_SIOCGIFNAME, (long)ifr);
+	return lkl_sys_ioctl(sock, LKL_SIOCGIFNAME, (lkl_long_t)ifr);
 }
 
 int lkl_ifname_to_ifindex(const char *name)
@@ -64,7 +58,7 @@ int lkl_ifname_to_ifindex(const char *name)
 
 	strcpy(ifr.lkl_ifr_name, name);
 
-	ret = lkl_sys_ioctl(fd, LKL_SIOCGIFINDEX, (long)&ifr);
+	ret = lkl_sys_ioctl(fd, LKL_SIOCGIFINDEX, (lkl_long_t)&ifr);
 	if (ret < 0)
 		return ret;
 
@@ -82,10 +76,10 @@ int lkl_if_up(int ifindex)
 	if (err < 0)
 		return err;
 
-	err = lkl_sys_ioctl(sock, LKL_SIOCGIFFLAGS, (long)&ifr);
+	err = lkl_sys_ioctl(sock, LKL_SIOCGIFFLAGS, (lkl_long_t)&ifr);
 	if (!err) {
 		ifr.lkl_ifr_flags |= LKL_IFF_UP;
-		err = lkl_sys_ioctl(sock, LKL_SIOCSIFFLAGS, (long)&ifr);
+		err = lkl_sys_ioctl(sock, LKL_SIOCSIFFLAGS, (lkl_long_t)&ifr);
 	}
 
 	lkl_sys_close(sock);
@@ -106,10 +100,10 @@ int lkl_if_down(int ifindex)
 	if (err < 0)
 		return err;
 
-	err = lkl_sys_ioctl(sock, LKL_SIOCGIFFLAGS, (long)&ifr);
+	err = lkl_sys_ioctl(sock, LKL_SIOCGIFFLAGS, (lkl_long_t)&ifr);
 	if (!err) {
 		ifr.lkl_ifr_flags &= ~LKL_IFF_UP;
-		err = lkl_sys_ioctl(sock, LKL_SIOCSIFFLAGS, (long)&ifr);
+		err = lkl_sys_ioctl(sock, LKL_SIOCSIFFLAGS, (lkl_long_t)&ifr);
 	}
 
 	lkl_sys_close(sock);
@@ -132,8 +126,33 @@ int lkl_if_set_mtu(int ifindex, int mtu)
 
 	ifr.lkl_ifr_mtu = mtu;
 
-	err = lkl_sys_ioctl(sock, LKL_SIOCSIFMTU, (long)&ifr);
+	err = lkl_sys_ioctl(sock, LKL_SIOCSIFMTU, (lkl_long_t)&ifr);
 
+	lkl_sys_close(sock);
+
+	return err;
+}
+
+int lkl_if_set_mac(int ifindex, void *addr)
+{
+	struct lkl_ifreq ifr;
+	int err, sock;
+
+	sock = lkl_sys_socket(LKL_AF_INET, LKL_SOCK_DGRAM, 0);
+	if (sock < 0)
+		return sock;
+
+	err = ifindex_to_name(sock, &ifr, ifindex);
+	if (err < 0)
+		goto out;
+
+	err = lkl_sys_ioctl(sock, LKL_SIOCGIFHWADDR, (lkl_long_t)&ifr);
+	if (!err) {
+		memcpy(ifr.lkl_ifr_hwaddr.sa_data, addr, LKL_ETH_ALEN);
+		err = lkl_sys_ioctl(sock, LKL_SIOCSIFHWADDR, (lkl_long_t)&ifr);
+	}
+
+out:
 	lkl_sys_close(sock);
 
 	return err;
@@ -174,7 +193,7 @@ int lkl_netdev_get_ifindex(int id)
 		return sock;
 
 	snprintf(ifr.lkl_ifr_name, sizeof(ifr.lkl_ifr_name), "eth%d", id);
-	ret = lkl_sys_ioctl(sock, LKL_SIOCGIFINDEX, (long)&ifr);
+	ret = lkl_sys_ioctl(sock, LKL_SIOCGIFINDEX, (lkl_long_t)&ifr);
 	lkl_sys_close(sock);
 
 	return ret < 0 ? ret : ifr.lkl_ifr_ifindex;

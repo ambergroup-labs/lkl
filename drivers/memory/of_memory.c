@@ -31,7 +31,7 @@ const struct lpddr2_min_tck *of_get_min_tck(struct device_node *np,
 	int			ret = 0;
 	struct lpddr2_min_tck	*min;
 
-	min = devm_kzalloc(dev, sizeof(*min), GFP_KERNEL);
+	min = devm_kzalloc_obj(dev, *min);
 	if (!min)
 		goto default_min_tck;
 
@@ -125,8 +125,7 @@ const struct lpddr2_timings *of_get_ddr_timings(struct device_node *np_ddr,
 			arr_sz++;
 
 	if (arr_sz)
-		timings = devm_kcalloc(dev, arr_sz, sizeof(*timings),
-				       GFP_KERNEL);
+		timings = devm_kzalloc_objs(dev, *timings, arr_sz);
 
 	if (!timings)
 		goto default_timings;
@@ -134,6 +133,7 @@ const struct lpddr2_timings *of_get_ddr_timings(struct device_node *np_ddr,
 	for_each_child_of_node(np_ddr, np_tim) {
 		if (of_device_is_compatible(np_tim, tim_compat)) {
 			if (of_do_get_timings(np_tim, &timings[i])) {
+				of_node_put(np_tim);
 				devm_kfree(dev, timings);
 				goto default_timings;
 			}
@@ -167,7 +167,7 @@ const struct lpddr3_min_tck *of_lpddr3_get_min_tck(struct device_node *np,
 	int			ret = 0;
 	struct lpddr3_min_tck	*min;
 
-	min = devm_kzalloc(dev, sizeof(*min), GFP_KERNEL);
+	min = devm_kzalloc_obj(dev, *min);
 	if (!min)
 		goto default_min_tck;
 
@@ -274,8 +274,7 @@ const struct lpddr3_timings
 			arr_sz++;
 
 	if (arr_sz)
-		timings = devm_kcalloc(dev, arr_sz, sizeof(*timings),
-				       GFP_KERNEL);
+		timings = devm_kzalloc_objs(dev, *timings, arr_sz);
 
 	if (!timings)
 		goto default_timings;
@@ -284,6 +283,7 @@ const struct lpddr3_timings
 		if (of_device_is_compatible(np_tim, tim_compat)) {
 			if (of_lpddr3_do_get_timings(np_tim, &timings[i])) {
 				devm_kfree(dev, timings);
+				of_node_put(np_tim);
 				goto default_timings;
 			}
 			i++;
@@ -387,7 +387,7 @@ const struct lpddr2_info
 	if (!info.manufacturer_id)
 		info.manufacturer_id = -ENOENT;
 
-	ret_info = devm_kzalloc(dev, sizeof(*ret_info), GFP_KERNEL);
+	ret_info = devm_kzalloc_obj(dev, *ret_info);
 	if (ret_info)
 		*ret_info = info;
 

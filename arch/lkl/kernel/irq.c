@@ -6,9 +6,11 @@
 #include <linux/sched.h>
 #include <linux/seq_file.h>
 #include <linux/tick.h>
+#include <linux/interrupt.h>
 #include <asm/irqflags.h>
 #include <asm/host_ops.h>
 #include <asm/cpu.h>
+#include <linux/cpu.h>
 
 /*
  * To avoid much overhead we use an indirect approach: the irqs are marked using
@@ -25,15 +27,11 @@ static unsigned long irq_index_status;
 
 static inline unsigned long test_and_clear_irq_index_status(void)
 {
-	if (!irq_index_status)
-		return 0;
 	return __sync_fetch_and_and(&irq_index_status, 0);
 }
 
 static inline unsigned long test_and_clear_irq_status(int index)
 {
-	if (!&irq_status[index])
-		return 0;
 	return __sync_fetch_and_and(&irq_status[index], 0);
 }
 
@@ -126,7 +124,11 @@ static inline void check_irq_status(int i, int unused)
 
 void run_irqs(void)
 {
-	for_each_bit(test_and_clear_irq_index_status(), check_irq_status, 0);
+	unsigned long pending;
+
+	/* Drain IRQs published while earlier pending IRQs are being handled. */
+	while ((pending = test_and_clear_irq_index_status()))
+		for_each_bit(pending, check_irq_status, 0);
 }
 
 int show_interrupts(struct seq_file *p, void *v)
@@ -136,20 +138,61 @@ int show_interrupts(struct seq_file *p, void *v)
 
 int lkl_get_free_irq(const char *user)
 {
+	bool running = lkl_is_running();
 	int i;
 	int ret = -EBUSY;
+
+	/* Host hotplug can race timer IRQs while resetting the descriptor. */
+	if (running) {
+		int err = lkl_cpu_get();
+
+		if (err < 0)
+			return err;
+	}
 
 	/* 0 is not a valid IRQ */
 	for (i = 1; i < NR_IRQS; i++) {
 		if (!irqs[i].user) {
 			irqs[i].user = user;
-			irq_set_chip_and_handler(i, &dummy_irq_chip, handle_simple_irq);
+			if (running)
+				irq_set_chip_and_handler(i, &dummy_irq_chip,
+							 handle_simple_irq);
 			ret = i;
 			break;
 		}
 	}
 
+	if (running)
+		lkl_cpu_put();
+
 	return ret;
+}
+
+int lkl_get_free_irq_block(const char *user, int nr_irqs)
+{
+	int i, j;
+
+	if (nr_irqs <= 0 || nr_irqs >= NR_IRQS)
+		return -EINVAL;
+
+	for (i = 1; i + nr_irqs <= NR_IRQS; i++) {
+		for (j = 0; j < nr_irqs; j++)
+			if (irqs[i + j].user)
+				break;
+		if (j != nr_irqs)
+			continue;
+
+		for (j = 0; j < nr_irqs; j++) {
+			irqs[i + j].user = user;
+			if (lkl_is_running())
+				irq_set_chip_and_handler(i + j, &dummy_irq_chip,
+							 handle_simple_irq);
+		}
+
+		return i;
+	}
+
+	return -EBUSY;
 }
 
 void lkl_put_irq(int i, const char *user)
@@ -160,6 +203,14 @@ void lkl_put_irq(int i, const char *user)
 	}
 
 	irqs[i].user = NULL;
+}
+
+void lkl_put_irq_block(int irq, int nr_irqs, const char *user)
+{
+	int i;
+
+	for (i = 0; i < nr_irqs; i++)
+		lkl_put_irq(irq + i, user);
 }
 
 unsigned long arch_local_save_flags(void)

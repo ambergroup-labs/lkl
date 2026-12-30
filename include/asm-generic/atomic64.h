@@ -11,7 +11,7 @@
 
 #ifndef CONFIG_64BIT
 typedef struct {
-	s64 counter;
+	s64 __aligned(sizeof(s64)) counter;
 } atomic64_t;
 #endif
 

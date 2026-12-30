@@ -600,7 +600,6 @@ static int as3722_get_regulator_dt_data(struct platform_device *pdev,
 
 	ret = of_regulator_match(&pdev->dev, np, as3722_regulator_matches,
 			ARRAY_SIZE(as3722_regulator_matches));
-	of_node_put(np);
 	if (ret < 0) {
 		dev_err(&pdev->dev, "Parsing of regulator node failed: %d\n",
 			ret);
@@ -643,8 +642,7 @@ static int as3722_regulator_probe(struct platform_device *pdev)
 	int id;
 	int ret;
 
-	as3722_regs = devm_kzalloc(&pdev->dev, sizeof(*as3722_regs),
-				GFP_KERNEL);
+	as3722_regs = devm_kzalloc_obj(&pdev->dev, *as3722_regs);
 	if (!as3722_regs)
 		return -ENOMEM;
 
@@ -831,6 +829,7 @@ MODULE_DEVICE_TABLE(of, of_as3722_regulator_match);
 static struct platform_driver as3722_regulator_driver = {
 	.driver = {
 		.name = "as3722-regulator",
+		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 		.of_match_table = of_as3722_regulator_match,
 	},
 	.probe = as3722_regulator_probe,

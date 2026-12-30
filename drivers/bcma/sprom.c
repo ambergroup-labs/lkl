@@ -165,7 +165,7 @@ static int bcma_sprom_valid(struct bcma_bus *bus, const u16 *sprom,
 		return err;
 
 	revision = sprom[words - 1] & SSB_SPROM_REVISION_REV;
-	if (revision != 8 && revision != 9 && revision != 10) {
+	if (revision < 8 || revision > 11) {
 		pr_err("Unsupported SPROM revision: %d\n", revision);
 		return -ENOENT;
 	}
@@ -620,7 +620,7 @@ int bcma_sprom_get(struct bcma_bus *bus)
 	for (i = 0; i < ARRAY_SIZE(sprom_sizes); i++) {
 		size_t words = sprom_sizes[i];
 
-		sprom = kcalloc(words, sizeof(u16), GFP_KERNEL);
+		sprom = kzalloc_objs(u16, words);
 		if (!sprom)
 			return -ENOMEM;
 

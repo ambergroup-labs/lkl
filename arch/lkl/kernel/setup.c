@@ -10,8 +10,10 @@
 #include <asm/host_ops.h>
 #include <asm/irq.h>
 #include <asm/unistd.h>
+#include <asm/setup.h>
 #include <asm/syscalls.h>
 #include <asm/cpu.h>
+#include <linux/screen_info.h>
 
 struct lkl_host_operations *lkl_ops;
 static char cmd_line[COMMAND_LINE_SIZE];
@@ -20,7 +22,9 @@ static int is_running;
 void (*pm_power_off)(void) = NULL;
 static unsigned long mem_size = 64 * 1024 * 1024;
 
-long lkl_panic_blink(int state)
+struct screen_info screen_info;
+
+static long lkl_panic_blink(int state)
 {
 	lkl_ops->panic();
 	return 0;
@@ -45,27 +49,46 @@ static void __init lkl_run_kernel(void *arg)
 {
 	threads_init();
 	lkl_cpu_get();
-#ifdef CONFIG_KASAN
-        init_task.kasan_depth = 0;
-#endif
 	start_kernel();
 }
 
-int __init lkl_start_kernel(struct lkl_host_operations *ops,
-			const char *fmt, ...)
+static char *cmd_line_ptr __initdata = boot_command_line;
+static int cmd_line_len __initdata = COMMAND_LINE_SIZE;
+
+static __init void cmd_line_append_va(const char *fmt, va_list ap)
 {
-	va_list ap;
 	int ret;
 
-	lkl_ops = ops;
+	ret = vsnprintf(cmd_line_ptr, cmd_line_len, fmt, ap);
+
+	if (ret > 0) {
+		cmd_line_ptr += ret;
+		cmd_line_len -= ret;
+	}
+}
+
+static inline __init void cmd_line_append(const char *fmt, ...)
+{
+	va_list ap;
 
 	va_start(ap, fmt);
-	ret = vsnprintf(boot_command_line, COMMAND_LINE_SIZE, fmt, ap);
+	cmd_line_append_va(fmt, ap);
+	va_end(ap);
+}
+
+int __init lkl_start_kernel(const char *fmt, ...)
+{
+	int ret;
+	va_list ap;
+
+	cmd_line_append("%s ", CONFIG_BUILTIN_CMDLINE);
+
+	va_start(ap, fmt);
+	cmd_line_append_va(fmt, ap);
 	va_end(ap);
 
-	if (ops->virtio_devices)
-		strscpy(boot_command_line + ret, ops->virtio_devices,
-			COMMAND_LINE_SIZE - ret);
+	if (lkl_ops->virtio_devices)
+		cmd_line_append("%s", lkl_ops->virtio_devices);
 
 	memcpy(cmd_line, boot_command_line, COMMAND_LINE_SIZE);
 
@@ -143,7 +166,6 @@ long lkl_sys_halt(void)
 	return 0;
 }
 
-
 static int lkl_run_init(struct linux_binprm *bprm);
 
 static struct linux_binfmt lkl_run_init_binfmt = {
@@ -163,7 +185,6 @@ static int lkl_run_init(struct linux_binprm *bprm)
 		return ret;
 	set_personality(PER_LINUX);
 	setup_new_exec(bprm);
-	//install_exec_creds(bprm);
 
 	set_binfmt(&lkl_run_init_binfmt);
 
@@ -171,6 +192,9 @@ static int lkl_run_init(struct linux_binprm *bprm)
 
 	syscalls_init();
 
+	/* The host takes over this task; nobody will join its old thread. */
+	if (lkl_ops->thread_detach)
+		lkl_ops->thread_detach();
 	lkl_ops->sem_up(init_sem);
 	lkl_ops->thread_exit();
 
@@ -183,7 +207,11 @@ static int __init fs_setup(void)
 {
 	int fd;
 
-	fd = sys_open("/init", O_CREAT, 0700);
+	// Pad '/init' to make sure it's 8 bytes, otherwise KASan would
+	// emit an error. The kernel's strncpy implementation attempts to read
+	// 8 bytes at once and, thus, triggers KASan violation for the 6-byte
+	// string.
+	fd = sys_open("/init\0\0", O_CREAT, 0700);
 	WARN_ON(fd < 0);
 	sys_close(fd);
 

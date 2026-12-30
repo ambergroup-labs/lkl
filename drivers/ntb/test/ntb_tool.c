@@ -370,16 +370,9 @@ static ssize_t tool_fn_write(struct tool_ctx *tc,
 	if (*offp)
 		return 0;
 
-	buf = kmalloc(size + 1, GFP_KERNEL);
-	if (!buf)
-		return -ENOMEM;
-
-	if (copy_from_user(buf, ubuf, size)) {
-		kfree(buf);
-		return -EFAULT;
-	}
-
-	buf[size] = 0;
+	buf = memdup_user_nul(ubuf, size);
+	if (IS_ERR(buf))
+		return PTR_ERR(buf);
 
 	n = sscanf(buf, "%c %lli", &cmd, &bits);
 
@@ -448,8 +441,7 @@ static int tool_init_peers(struct tool_ctx *tc)
 	int pidx;
 
 	tc->peer_cnt = ntb_peer_port_count(tc->ntb);
-	tc->peers = devm_kcalloc(&tc->ntb->dev, tc->peer_cnt,
-				 sizeof(*tc->peers), GFP_KERNEL);
+	tc->peers = devm_kzalloc_objs(&tc->ntb->dev, *tc->peers, tc->peer_cnt);
 	if (tc->peers == NULL)
 		return -ENOMEM;
 
@@ -943,7 +935,7 @@ static ssize_t tool_peer_mw_trans_write(struct file *filep,
 
 	buf[buf_size] = '\0';
 
-	n = sscanf(buf, "%lli:%zi", &addr, &wsize);
+	n = sscanf(buf, "%llu:%zu", &addr, &wsize);
 	if (n != 2)
 		return -EINVAL;
 
@@ -968,8 +960,8 @@ static int tool_init_mws(struct tool_ctx *tc)
 
 	/* Initialize outbound memory windows */
 	tc->outmw_cnt = ntb_peer_mw_count(tc->ntb);
-	tc->outmws = devm_kcalloc(&tc->ntb->dev, tc->outmw_cnt,
-				  sizeof(*tc->outmws), GFP_KERNEL);
+	tc->outmws = devm_kzalloc_objs(&tc->ntb->dev, *tc->outmws,
+				       tc->outmw_cnt);
 	if (tc->outmws == NULL)
 		return -ENOMEM;
 
@@ -983,8 +975,8 @@ static int tool_init_mws(struct tool_ctx *tc)
 	for (pidx = 0; pidx < tc->peer_cnt; pidx++) {
 		tc->peers[pidx].inmw_cnt = ntb_mw_count(tc->ntb, pidx);
 		tc->peers[pidx].inmws =
-			devm_kcalloc(&tc->ntb->dev, tc->peers[pidx].inmw_cnt,
-				    sizeof(*tc->peers[pidx].inmws), GFP_KERNEL);
+			devm_kzalloc_objs(&tc->ntb->dev, *tc->peers[pidx].inmws,
+					  tc->peers[pidx].inmw_cnt);
 		if (tc->peers[pidx].inmws == NULL)
 			return -ENOMEM;
 
@@ -996,8 +988,11 @@ static int tool_init_mws(struct tool_ctx *tc)
 
 		tc->peers[pidx].outmw_cnt = ntb_peer_mw_count(tc->ntb);
 		tc->peers[pidx].outmws =
-			devm_kcalloc(&tc->ntb->dev, tc->peers[pidx].outmw_cnt,
-				   sizeof(*tc->peers[pidx].outmws), GFP_KERNEL);
+			devm_kzalloc_objs(&tc->ntb->dev,
+					  *tc->peers[pidx].outmws,
+					  tc->peers[pidx].outmw_cnt);
+		if (tc->peers[pidx].outmws == NULL)
+			return -ENOMEM;
 
 		for (widx = 0; widx < tc->peers[pidx].outmw_cnt; widx++) {
 			tc->peers[pidx].outmws[widx].pidx = pidx;
@@ -1241,8 +1236,8 @@ static int tool_init_spads(struct tool_ctx *tc)
 
 	/* Initialize inbound scratchpad structures */
 	tc->inspad_cnt = ntb_spad_count(tc->ntb);
-	tc->inspads = devm_kcalloc(&tc->ntb->dev, tc->inspad_cnt,
-				   sizeof(*tc->inspads), GFP_KERNEL);
+	tc->inspads = devm_kzalloc_objs(&tc->ntb->dev, *tc->inspads,
+					tc->inspad_cnt);
 	if (tc->inspads == NULL)
 		return -ENOMEM;
 
@@ -1256,8 +1251,9 @@ static int tool_init_spads(struct tool_ctx *tc)
 	for (pidx = 0; pidx < tc->peer_cnt; pidx++) {
 		tc->peers[pidx].outspad_cnt = ntb_spad_count(tc->ntb);
 		tc->peers[pidx].outspads =
-			devm_kcalloc(&tc->ntb->dev, tc->peers[pidx].outspad_cnt,
-				sizeof(*tc->peers[pidx].outspads), GFP_KERNEL);
+			devm_kzalloc_objs(&tc->ntb->dev,
+					  *tc->peers[pidx].outspads,
+					  tc->peers[pidx].outspad_cnt);
 		if (tc->peers[pidx].outspads == NULL)
 			return -ENOMEM;
 
@@ -1405,8 +1401,8 @@ static int tool_init_msgs(struct tool_ctx *tc)
 
 	/* Initialize inbound message structures */
 	tc->inmsg_cnt = ntb_msg_count(tc->ntb);
-	tc->inmsgs = devm_kcalloc(&tc->ntb->dev, tc->inmsg_cnt,
-				   sizeof(*tc->inmsgs), GFP_KERNEL);
+	tc->inmsgs = devm_kzalloc_objs(&tc->ntb->dev, *tc->inmsgs,
+				       tc->inmsg_cnt);
 	if (tc->inmsgs == NULL)
 		return -ENOMEM;
 
@@ -1420,8 +1416,9 @@ static int tool_init_msgs(struct tool_ctx *tc)
 	for (pidx = 0; pidx < tc->peer_cnt; pidx++) {
 		tc->peers[pidx].outmsg_cnt = ntb_msg_count(tc->ntb);
 		tc->peers[pidx].outmsgs =
-			devm_kcalloc(&tc->ntb->dev, tc->peers[pidx].outmsg_cnt,
-				sizeof(*tc->peers[pidx].outmsgs), GFP_KERNEL);
+			devm_kzalloc_objs(&tc->ntb->dev,
+					  *tc->peers[pidx].outmsgs,
+					  tc->peers[pidx].outmsg_cnt);
 		if (tc->peers[pidx].outmsgs == NULL)
 			return -ENOMEM;
 
@@ -1444,7 +1441,7 @@ static struct tool_ctx *tool_create_data(struct ntb_dev *ntb)
 {
 	struct tool_ctx *tc;
 
-	tc = devm_kzalloc(&ntb->dev, sizeof(*tc), GFP_KERNEL);
+	tc = devm_kzalloc_obj(&ntb->dev, *tc);
 	if (tc == NULL)
 		return ERR_PTR(-ENOMEM);
 
@@ -1493,8 +1490,6 @@ static void tool_setup_dbgfs(struct tool_ctx *tc)
 
 	tc->dbgfs_dir = debugfs_create_dir(dev_name(&tc->ntb->dev),
 					   tool_dbgfs_topdir);
-	if (!tc->dbgfs_dir)
-		return;
 
 	debugfs_create_file("port", 0600, tc->dbgfs_dir,
 			    tc, &tool_port_fops);

@@ -41,8 +41,7 @@ static int adau7002_component_probe(struct snd_soc_component *component)
 {
 	struct adau7002_priv *adau7002;
 
-	adau7002 = devm_kzalloc(component->dev, sizeof(*adau7002),
-				GFP_KERNEL);
+	adau7002 = devm_kzalloc_obj(component->dev, *adau7002);
 	if (!adau7002)
 		return -ENOMEM;
 
@@ -100,11 +99,6 @@ static int adau7002_probe(struct platform_device *pdev)
 			&adau7002_dai, 1);
 }
 
-static int adau7002_remove(struct platform_device *pdev)
-{
-	return 0;
-}
-
 #ifdef CONFIG_OF
 static const struct of_device_id adau7002_dt_ids[] = {
 	{ .compatible = "adi,adau7002", },
@@ -128,7 +122,6 @@ static struct platform_driver adau7002_driver = {
 		.acpi_match_table = ACPI_PTR(adau7002_acpi_match),
 	},
 	.probe = adau7002_probe,
-	.remove = adau7002_remove,
 };
 module_platform_driver(adau7002_driver);
 

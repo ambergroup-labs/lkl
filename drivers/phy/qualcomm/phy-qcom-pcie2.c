@@ -233,7 +233,7 @@ static int phy_pipe_clksrc_register(struct qcom_phy *qphy)
 		return ret;
 	}
 
-	fixed = devm_kzalloc(qphy->dev, sizeof(*fixed), GFP_KERNEL);
+	fixed = devm_kzalloc_obj(qphy->dev, *fixed);
 	if (!fixed)
 		return -ENOMEM;
 
@@ -243,7 +243,11 @@ static int phy_pipe_clksrc_register(struct qcom_phy *qphy)
 	fixed->fixed_rate = 250000000;
 	fixed->hw.init = &init;
 
-	return devm_clk_hw_register(qphy->dev, &fixed->hw);
+	ret = devm_clk_hw_register(qphy->dev, &fixed->hw);
+	if (ret < 0)
+		return ret;
+
+	return devm_of_clk_add_hw_provider(qphy->dev, of_clk_hw_simple_get, &fixed->hw);
 }
 
 static int qcom_pcie2_phy_probe(struct platform_device *pdev)
@@ -254,7 +258,7 @@ static int qcom_pcie2_phy_probe(struct platform_device *pdev)
 	struct phy *phy;
 	int ret;
 
-	qphy = devm_kzalloc(dev, sizeof(*qphy), GFP_KERNEL);
+	qphy = devm_kzalloc_obj(dev, *qphy);
 	if (!qphy)
 		return -ENOMEM;
 

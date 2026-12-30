@@ -11,14 +11,16 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/of.h>
-#include <linux/of_device.h>
 #include <linux/platform_device.h>
+#include <linux/seq_file.h>
+#include <linux/slab.h>
+
+#include <linux/pinctrl/consumer.h>
 #include <linux/pinctrl/machine.h>
-#include <linux/pinctrl/pinconf.h>
 #include <linux/pinctrl/pinconf-generic.h>
+#include <linux/pinctrl/pinconf.h>
 #include <linux/pinctrl/pinctrl.h>
 #include <linux/pinctrl/pinmux.h>
-#include <linux/slab.h>
 
 #include "../core.h"
 #include "../pinmux.h"
@@ -256,8 +258,7 @@ static int sprd_dt_node_to_map(struct pinctrl_dev *pctldev,
 
 	grp = sprd_pinctrl_find_group_by_name(pctl, np->name);
 	if (!grp) {
-		dev_err(pctl->dev, "unable to find group for node %s\n",
-			of_node_full_name(np));
+		dev_err(pctl->dev, "unable to find group for node %pOF\n", np);
 		return -EINVAL;
 	}
 
@@ -274,16 +275,14 @@ static int sprd_dt_node_to_map(struct pinctrl_dev *pctldev,
 	if (ret < 0) {
 		if (ret != -EINVAL)
 			dev_err(pctl->dev,
-				"%s: could not parse property function\n",
-				of_node_full_name(np));
+				"%pOF: could not parse property function\n", np);
 		function = NULL;
 	}
 
 	ret = pinconf_generic_parse_dt_config(np, pctldev, &configs,
 					      &num_configs);
 	if (ret < 0) {
-		dev_err(pctl->dev, "%s: could not parse node property\n",
-			of_node_full_name(np));
+		dev_err(pctl->dev, "%pOF: could not parse node property\n", np);
 		return ret;
 	}
 
@@ -327,6 +326,9 @@ static int sprd_dt_node_to_map(struct pinctrl_dev *pctldev,
 
 out:
 	kfree(configs);
+	if (ret < 0)
+		pinctrl_utils_free_map(pctldev, *map, *num_maps);
+
 	return ret;
 }
 
@@ -891,9 +893,7 @@ static int sprd_pinctrl_parse_groups(struct device_node *np,
 
 	grp->name = np->name;
 	grp->npins = ret;
-	grp->pins = devm_kcalloc(sprd_pctl->dev,
-				 grp->npins, sizeof(unsigned int),
-				 GFP_KERNEL);
+	grp->pins = devm_kzalloc_objs(sprd_pctl->dev, unsigned int, grp->npins);
 	if (!grp->pins)
 		return -ENOMEM;
 
@@ -932,7 +932,6 @@ static int sprd_pinctrl_parse_dt(struct sprd_pinctrl *sprd_pctl)
 {
 	struct sprd_pinctrl_soc_info *info = sprd_pctl->info;
 	struct device_node *np = sprd_pctl->dev->of_node;
-	struct device_node *child, *sub_child;
 	struct sprd_pin_group *grp;
 	const char **temp;
 	int ret;
@@ -944,10 +943,8 @@ static int sprd_pinctrl_parse_dt(struct sprd_pinctrl *sprd_pctl)
 	if (!info->ngroups)
 		return 0;
 
-	info->groups = devm_kcalloc(sprd_pctl->dev,
-				    info->ngroups,
-				    sizeof(struct sprd_pin_group),
-				    GFP_KERNEL);
+	info->groups = devm_kzalloc_objs(sprd_pctl->dev, struct sprd_pin_group,
+					 info->ngroups);
 	if (!info->groups)
 		return -ENOMEM;
 
@@ -960,25 +957,20 @@ static int sprd_pinctrl_parse_dt(struct sprd_pinctrl *sprd_pctl)
 	temp = info->grp_names;
 	grp = info->groups;
 
-	for_each_child_of_node(np, child) {
+	for_each_child_of_node_scoped(np, child) {
 		ret = sprd_pinctrl_parse_groups(child, sprd_pctl, grp);
-		if (ret) {
-			of_node_put(child);
+		if (ret)
 			return ret;
-		}
 
 		*temp++ = grp->name;
 		grp++;
 
 		if (of_get_child_count(child) > 0) {
-			for_each_child_of_node(child, sub_child) {
+			for_each_child_of_node_scoped(child, sub_child) {
 				ret = sprd_pinctrl_parse_groups(sub_child,
 								sprd_pctl, grp);
-				if (ret) {
-					of_node_put(sub_child);
-					of_node_put(child);
+				if (ret)
 					return ret;
-				}
 
 				*temp++ = grp->name;
 				grp++;
@@ -999,9 +991,8 @@ static int sprd_pinctrl_add_pins(struct sprd_pinctrl *sprd_pctl,
 	int i;
 
 	info->npins = pins_cnt;
-	info->pins = devm_kcalloc(sprd_pctl->dev,
-				  info->npins, sizeof(struct sprd_pin),
-				  GFP_KERNEL);
+	info->pins = devm_kzalloc_objs(sprd_pctl->dev, struct sprd_pin,
+				       info->npins);
 	if (!info->pins)
 		return -ENOMEM;
 
@@ -1049,8 +1040,7 @@ int sprd_pinctrl_core_probe(struct platform_device *pdev,
 	struct pinctrl_pin_desc *pin_desc;
 	int ret, i;
 
-	sprd_pctl = devm_kzalloc(&pdev->dev, sizeof(struct sprd_pinctrl),
-				 GFP_KERNEL);
+	sprd_pctl = devm_kzalloc_obj(&pdev->dev, struct sprd_pinctrl);
 	if (!sprd_pctl)
 		return -ENOMEM;
 
@@ -1058,9 +1048,8 @@ int sprd_pinctrl_core_probe(struct platform_device *pdev,
 	if (IS_ERR(sprd_pctl->base))
 		return PTR_ERR(sprd_pctl->base);
 
-	pinctrl_info = devm_kzalloc(&pdev->dev,
-				    sizeof(struct sprd_pinctrl_soc_info),
-				    GFP_KERNEL);
+	pinctrl_info = devm_kzalloc_obj(&pdev->dev,
+					struct sprd_pinctrl_soc_info);
 	if (!pinctrl_info)
 		return -ENOMEM;
 
@@ -1080,10 +1069,8 @@ int sprd_pinctrl_core_probe(struct platform_device *pdev,
 		return ret;
 	}
 
-	pin_desc = devm_kcalloc(&pdev->dev,
-				pinctrl_info->npins,
-				sizeof(struct pinctrl_pin_desc),
-				GFP_KERNEL);
+	pin_desc = devm_kzalloc_objs(&pdev->dev, struct pinctrl_pin_desc,
+				     pinctrl_info->npins);
 	if (!pin_desc)
 		return -ENOMEM;
 
@@ -1108,12 +1095,11 @@ int sprd_pinctrl_core_probe(struct platform_device *pdev,
 }
 EXPORT_SYMBOL_GPL(sprd_pinctrl_core_probe);
 
-int sprd_pinctrl_remove(struct platform_device *pdev)
+void sprd_pinctrl_remove(struct platform_device *pdev)
 {
 	struct sprd_pinctrl *sprd_pctl = platform_get_drvdata(pdev);
 
 	pinctrl_unregister(sprd_pctl->pctl);
-	return 0;
 }
 EXPORT_SYMBOL_GPL(sprd_pinctrl_remove);
 

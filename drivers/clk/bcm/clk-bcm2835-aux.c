@@ -30,10 +30,7 @@ static int bcm2835_aux_clk_probe(struct platform_device *pdev)
 	if (IS_ERR(reg))
 		return PTR_ERR(reg);
 
-	onecell = devm_kmalloc(dev,
-			       struct_size(onecell, hws,
-					   BCM2835_AUX_CLOCK_COUNT),
-			       GFP_KERNEL);
+	onecell = devm_kmalloc_flex(dev, *onecell, hws, BCM2835_AUX_CLOCK_COUNT);
 	if (!onecell)
 		return -ENOMEM;
 	onecell->num = BCM2835_AUX_CLOCK_COUNT;
@@ -69,4 +66,3 @@ builtin_platform_driver(bcm2835_aux_clk_driver);
 
 MODULE_AUTHOR("Eric Anholt <eric@anholt.net>");
 MODULE_DESCRIPTION("BCM2835 auxiliary peripheral clock driver");
-MODULE_LICENSE("GPL");

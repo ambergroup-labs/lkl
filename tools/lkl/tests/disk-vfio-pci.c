@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0
 #include <stdio.h>
 #include <unistd.h>
-#include <string.h>
-#include <time.h>
-#include <stdlib.h>
 #include <stdint.h>
+#include <string.h>
 #include <lkl.h>
 #include <lkl_host.h>
 #include <sys/stat.h>
+#ifndef __MINGW32__
+#include <sys/resource.h>
+#endif
 #include <fcntl.h>
+#include <inttypes.h>
 
 #include "test.h"
 #include "cla.h"
@@ -20,93 +22,172 @@ static struct {
 } cla;
 
 struct cl_arg args[] = {
-	{ "type", 't', "filesystem type", 1, CL_ARG_STR, &cla.fstype },
 	{ "pciname", 'n', "PCI device name (as %x:%x:%x.%x format)", 1,
 	  CL_ARG_STR, &cla.pciname },
 	{ 0 },
 };
 
-static char mnt_point[32];
 static char bootparams[128];
 
-static int lkl_test_umount_dev(void)
+#define min(a, b) (a < b ? a : b)
+
+static int is_nvme_disk(const char *name)
 {
-	long ret, ret2;
-
-	ret = lkl_sys_chdir("/");
-
-	ret2 = lkl_umount_blkdev(LKL_MKDEV(259, 0), 0, 1000);
-
-	lkl_test_logf("%ld %ld", ret, ret2);
-
-	if (!ret && !ret2)
-		return TEST_SUCCESS;
-
-	return TEST_FAILURE;
+	return !strncmp(name, "nvme", 4) && !strchr(name, 'p');
 }
 
-struct lkl_dir *dir;
-
-static int lkl_test_opendir(void)
+static int find_nvme_blkdev(unsigned int *dev, int log_missing)
 {
-	int err;
+	char buf[4096];
+	char *line, *saveptr = NULL;
+	int fd, err;
 
-	dir = lkl_opendir(mnt_point, &err);
+	fd = lkl_sys_open("/proc/partitions", LKL_O_RDONLY, 0);
+	if (fd < 0)
+		return fd;
 
-	lkl_test_logf("lkl_opedir(%s) = %d %s\n", mnt_point, err,
-		      lkl_strerror(err));
+	err = lkl_sys_read(fd, buf, sizeof(buf) - 1);
+	lkl_sys_close(fd);
+	if (err < 0)
+		return err;
 
-	if (err == 0)
-		return TEST_SUCCESS;
+	buf[err] = '\0';
+	line = strtok_r(buf, "\n", &saveptr);
+	while (line) {
+		unsigned int major, minor;
+		unsigned long long blocks;
+		char name[32];
 
-	return TEST_FAILURE;
-}
-
-static int lkl_test_readdir(void)
-{
-	struct lkl_linux_dirent64 *de = lkl_readdir(dir);
-	int wr = 0;
-
-	while (de) {
-		wr += lkl_test_logf("%s ", de->d_name);
-		if (wr >= 70) {
-			lkl_test_logf("\n");
-			wr = 0;
-			break;
+		if (sscanf(line, " %u %u %llu %31s", &major, &minor,
+			   &blocks, name) == 4 && is_nvme_disk(name)) {
+			*dev = LKL_MKDEV(major, minor);
+			lkl_test_logf("using /dev/%s (%u:%u)\n",
+				      name, major, minor);
+			return 0;
 		}
-		de = lkl_readdir(dir);
+
+		line = strtok_r(NULL, "\n", &saveptr);
 	}
 
-	if (lkl_errdir(dir) == 0)
-		return TEST_SUCCESS;
-
-	return TEST_FAILURE;
+	if (log_missing)
+		lkl_test_logf("no NVMe disk found in /proc/partitions:\n%s",
+			      buf);
+	return -LKL_ENODEV;
 }
 
-LKL_TEST_CALL(mount_dev, lkl_mount_blkdev, 0, LKL_MKDEV(259, 0),
-	      cla.fstype, 0, NULL, mnt_point, sizeof(mnt_point))
-LKL_TEST_CALL(closedir, lkl_closedir, 0, dir);
-LKL_TEST_CALL(chdir_mnt_point, lkl_sys_chdir, 0, mnt_point);
-LKL_TEST_CALL(start_kernel, lkl_start_kernel, 0, &lkl_host_ops, bootparams);
+static int wait_for_nvme_blkdev(unsigned int *dev)
+{
+	int i, err;
+
+	err = lkl_mount_fs("proc");
+	if (err < 0) {
+		lkl_test_logf("mount proc failed: %s\n", lkl_strerror(err));
+		return err;
+	}
+
+	for (i = 0; i < 100; i++) {
+		err = find_nvme_blkdev(dev, i == 99);
+		if (!err)
+			return 0;
+		usleep(100000);
+	}
+
+	return err;
+}
+
+static int lkl_test_blkdev(void)
+{
+	char dev_str[] = { "/dev/xxxxxxxx" };
+	char buffer[64*1024];
+	uint64_t size, read = 0;
+	unsigned int dev;
+	int err;
+	int fd;
+
+	err = wait_for_nvme_blkdev(&dev);
+	if (err < 0)
+		return TEST_FAILURE;
+
+	snprintf(dev_str, sizeof(dev_str), "/dev/%08x", dev);
+
+	err = lkl_sys_mknod(dev_str, LKL_S_IFBLK | 0600, dev);
+	if (err < 0) {
+		lkl_test_logf("mknod failed: %s\n", lkl_strerror(err));
+		return TEST_FAILURE;
+	}
+
+	fd = lkl_sys_open(dev_str, LKL_O_RDONLY, 0);
+	if (fd < 0) {
+		lkl_test_logf("open failed: %s\n", lkl_strerror(fd));
+		return TEST_FAILURE;
+	}
+
+	err = lkl_sys_ioctl(fd, LKL_BLKGETSIZE64, (lkl_ulong_t)&size);
+	if (err < 0) {
+		lkl_test_logf("BLKGETSIZE64 failed: %s\n", lkl_strerror(fd));
+		lkl_sys_close(fd);
+		return TEST_FAILURE;
+	}
+
+	while (read < size) {
+		err = lkl_sys_read(fd, buffer,
+				   min(sizeof(buffer), size - read));
+		if (err <= 0) {
+			lkl_test_logf("read failed: %s\n", lkl_strerror(err));
+			lkl_sys_close(fd);
+			return TEST_FAILURE;
+		}
+		read += err;
+	}
+
+	lkl_sys_close(fd);
+	lkl_test_logf("read %" PRIu64 " bytes\n", read);
+
+	return TEST_SUCCESS;
+}
+
+LKL_TEST_CALL(start_kernel, lkl_start_kernel, 0, bootparams);
 LKL_TEST_CALL(stop_kernel, lkl_sys_halt, 0);
 
 struct lkl_test tests[] = {
-	LKL_TEST(start_kernel),	   LKL_TEST(mount_dev),
-	LKL_TEST(chdir_mnt_point), LKL_TEST(opendir),
-	LKL_TEST(readdir),	   LKL_TEST(closedir),
-	LKL_TEST(umount_dev),	   LKL_TEST(stop_kernel),
+	LKL_TEST(start_kernel),
+	LKL_TEST(blkdev),
+	LKL_TEST(stop_kernel),
 };
 
 int main(int argc, const char **argv)
 {
+	int ret;
+
 	if (parse_args(argc, argv, args) < 0)
 		return -1;
 
+#ifdef RLIMIT_MEMLOCK
+	/*
+	 * VFIO pins the whole LKL memory region with VFIO_IOMMU_MAP_DMA,
+	 * which is accounted against RLIMIT_MEMLOCK. Raise it if the
+	 * hard limit allows, otherwise the DMA map fails and no PCI
+	 * device is created.
+	 */
+	struct rlimit rlim = { RLIM_INFINITY, RLIM_INFINITY };
+
+	setrlimit(RLIMIT_MEMLOCK, &rlim);
+#endif
+
 	snprintf(bootparams, sizeof(bootparams),
-		 "mem=16M loglevel=8 lkl_pci=vfio%s", cla.pciname);
+		 "mem=128M loglevel=8 lkl_pci=vfio%s", cla.pciname);
 
 	lkl_host_ops.print = lkl_test_log;
 
-	return lkl_test_run(tests, sizeof(tests) / sizeof(struct lkl_test),
-			    "disk-vfio-pci %s", cla.fstype);
+	if (lkl_init(&lkl_host_ops) < 0) {
+		printf("%s\n", lkl_test_get_log());
+		return 1;
+	}
+
+	ret = lkl_test_run(tests, sizeof(tests) / sizeof(struct lkl_test),
+			"disk-vfio-pci");
+
+	lkl_cleanup();
+
+	return ret;
 }

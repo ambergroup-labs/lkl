@@ -5,6 +5,7 @@
 #include <asm/host_ops.h>
 #include <asm/cpu.h>
 #include <asm/sched.h>
+#include <asm/switch_to.h>
 
 static int init_ti(struct thread_info *ti)
 {
@@ -48,12 +49,11 @@ void setup_thread_stack(struct task_struct *p, struct task_struct *org)
 
 	ti->flags = org_ti->flags;
 	ti->preempt_count = org_ti->preempt_count;
-	ti->addr_limit = org_ti->addr_limit;
 }
 
 static void kill_thread(struct thread_info *ti)
 {
-	if (!test_ti_thread_flag(ti, TIF_HOST_THREAD)) {
+	if (ti->tid && !test_ti_thread_flag(ti, TIF_HOST_THREAD)) {
 		ti->dead = true;
 		lkl_ops->sem_up(ti->sched_sem);
 		lkl_ops->thread_join(ti->tid);
@@ -112,8 +112,10 @@ struct task_struct *__switch_to(struct task_struct *prev,
 		lkl_ops->sem_down(_prev->sched_sem);
 	}
 
-	if (_prev->dead)
+	if (_prev->dead) {
+		kasan_unpoison_stack();
 		lkl_ops->thread_exit();
+	}
 
 	return abs_prev;
 }
@@ -154,6 +156,8 @@ static void thread_bootstrap(void *_tba)
 
 	lkl_ops->sem_down(ti->sched_sem);
 	kfree(tba);
+	if (ti->dead)
+		lkl_ops->thread_exit();
 	if (ti->prev_sched)
 		schedule_tail(ti->prev_sched);
 
@@ -163,10 +167,11 @@ static void thread_bootstrap(void *_tba)
 
 int copy_thread(struct task_struct *p, const struct kernel_clone_args *args)
 {
+	unsigned long esp = (unsigned long)args->fn;
 	struct thread_info *ti = task_thread_info(p);
 	struct thread_bootstrap_arg *tba;
 
-	if ((int (*)(void *))args->fn == host_task_stub) {
+	if ((int (*)(void *))esp == host_task_stub) {
 		set_ti_thread_flag(ti, TIF_HOST_THREAD);
 		return 0;
 	}
@@ -175,7 +180,7 @@ int copy_thread(struct task_struct *p, const struct kernel_clone_args *args)
 	if (!tba)
 		return -ENOMEM;
 
-	tba->f = (int (*)(void *))args->fn;
+	tba->f = (int (*)(void *))esp;
 	tba->arg = (void *)args->fn_arg;
 	tba->ti = ti;
 
@@ -186,10 +191,6 @@ int copy_thread(struct task_struct *p, const struct kernel_clone_args *args)
 	}
 
 	return 0;
-}
-
-void show_stack(struct task_struct *task, unsigned long *esp)
-{
 }
 
 /**
@@ -218,7 +219,7 @@ void threads_cleanup(void)
 		if (t->pid != 1 && !test_ti_thread_flag(ti, TIF_HOST_THREAD))
 			WARN(!(t->flags & PF_KTHREAD),
 			     "non kernel thread task %s\n", t->comm);
-		WARN(t->__state == TASK_RUNNING,
+		WARN(READ_ONCE(t->__state) == TASK_RUNNING,
 		     "thread %s still running while halting\n", t->comm);
 
 		kill_thread(ti);

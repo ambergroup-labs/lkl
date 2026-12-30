@@ -5,8 +5,10 @@
 #include <linux/init.h>
 #include <linux/interrupt.h>
 #include <linux/irq.h>
+#include <linux/sched/clock.h>
+#include <linux/delay.h>
 #include <asm/host_ops.h>
-#include <linux/time.h>
+
 
 static unsigned long long boot_time;
 
@@ -15,7 +17,7 @@ void __ndelay(unsigned long nsecs)
 	unsigned long long start = lkl_ops->time();
 
 	while (lkl_ops->time() < start + nsecs)
-		;
+		cpu_relax();
 }
 
 void __udelay(unsigned long usecs)
@@ -32,7 +34,7 @@ void calibrate_delay(void)
 {
 }
 
-void read_persistent_clock(struct timespec64 *ts)
+void read_persistent_clock64(struct timespec64 *ts)
 {
 	*ts = ns_to_timespec64(lkl_ops->time());
 }
@@ -66,7 +68,7 @@ static void *timer;
 
 static int timer_irq;
 
-static void timer_fn(void *arg)
+static void timer_fn(void)
 {
 	lkl_trigger_irq(timer_irq);
 }
@@ -83,7 +85,7 @@ static int clockevent_set_state_shutdown(struct clock_event_device *evt)
 
 static int clockevent_set_state_oneshot(struct clock_event_device *evt)
 {
-	timer = lkl_ops->timer_alloc(timer_fn, NULL);
+	timer = lkl_ops->timer_alloc(timer_fn);
 	if (!timer)
 		return -ENOMEM;
 
@@ -112,17 +114,11 @@ static struct clock_event_device clockevent = {
 	.set_next_event		= clockevent_next_event,
 	.set_state_shutdown	= clockevent_set_state_shutdown,
 };
-/*
-static struct irqaction irq0  = {
-	.handler = timer_irq_handler,
-	.flags = IRQF_NOBALANCING | IRQF_TIMER,
-	.dev_id = &clockevent,
-	.name = "timer"
-};
-*/
+
 void __init time_init(void)
 {
 	int ret;
+	unsigned long timer_irq_flags = IRQF_NOBALANCING | IRQF_TIMER;
 
 	if (!lkl_ops->timer_alloc || !lkl_ops->timer_free ||
 	    !lkl_ops->timer_set_oneshot || !lkl_ops->time) {
@@ -131,8 +127,11 @@ void __init time_init(void)
 	}
 
 	timer_irq = lkl_get_free_irq("timer");
-	//setup_irq(timer_irq, &irq0);
-	request_irq(timer_irq, timer_irq_handler, IRQF_NOBALANCING | IRQF_TIMER, "timer", &clockevent);
+	ret = request_irq(timer_irq, timer_irq_handler, timer_irq_flags,
+			  "timer", &clockevent);
+	if (ret)
+		pr_err("lkl: failed to request timer irq %u\n", timer_irq);
+
 	ret = clocksource_register_khz(&clocksource, 1000000);
 	if (ret)
 		pr_err("lkl: unable to register clocksource\n");

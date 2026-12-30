@@ -28,7 +28,7 @@
  */
 
 #include <linux/err.h>
-#include <linux/gpio.h>
+#include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
 #include <linux/mfd/core.h>
 #include <linux/mfd/lp3943.h>
@@ -102,12 +102,12 @@ static const struct regmap_config lp3943_regmap_config = {
 	.max_register = LP3943_MAX_REGISTERS,
 };
 
-static int lp3943_probe(struct i2c_client *cl, const struct i2c_device_id *id)
+static int lp3943_probe(struct i2c_client *cl)
 {
 	struct lp3943 *lp3943;
 	struct device *dev = &cl->dev;
 
-	lp3943 = devm_kzalloc(dev, sizeof(*lp3943), GFP_KERNEL);
+	lp3943 = devm_kzalloc_obj(dev, *lp3943);
 	if (!lp3943)
 		return -ENOMEM;
 
@@ -126,7 +126,7 @@ static int lp3943_probe(struct i2c_client *cl, const struct i2c_device_id *id)
 }
 
 static const struct i2c_device_id lp3943_ids[] = {
-	{ "lp3943", 0 },
+	{ "lp3943" },
 	{ }
 };
 MODULE_DEVICE_TABLE(i2c, lp3943_ids);

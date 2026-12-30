@@ -1,25 +1,41 @@
-#include <asm/types.h>
-#include <asm/host_ops.h>
-#include <linux/types.h>
-void *__memcpy(void *dest, const void *src, size_t count)
+// SPDX-License-Identifier: GPL-2.0
+
+#include <linux/string.h>
+#include <linux/export.h>
+
+#if !defined(CONFIG_KASAN_GENERIC) || defined(CONFIG_CC_HAS_KASAN_MEMINTRINSIC_PREFIX)
+/*
+ * If CONFIG_KASAN_GENERIC is on but CONFIG_CC_HAS_KASAN_MEMINTRINSIC_PREFIX is
+ * off, mm/kasan/shadow.c will define the kasan version memcpy and its friends
+ * for us. We should not do anything, otherwise the symbols will conflict.
+ */
+
+#undef memcpy
+#undef memset
+#undef memmove
+
+#ifdef __HAVE_ARCH_MEMCPY
+__visible void *memcpy(void *dest, const void *src, size_t count)
 {
-	char *tmp = dest;
-	const char *s = src;
-
-	/* from lib/string.c */
-	if (lkl_ops->memcpy)
-		return lkl_ops->memcpy(dest, src, count);
-
-	while (count--)
-		*tmp++ = *s++;
-	return dest;
+	return __memcpy(dest, src, count);
 }
+EXPORT_SYMBOL(memcpy);
+#endif
 
-void *__memset(void *s, int c, size_t count)
+#ifdef __HAVE_ARCH_MEMSET
+__visible void *memset(void *s, int c, size_t count)
 {
-	char *xs = s;
-
-	while (count--)
-		*xs++ = c;
-	return s;
+	return __memset(s, c, count);
 }
+EXPORT_SYMBOL(memset);
+#endif
+
+#ifdef __HAVE_ARCH_MEMMOVE
+__visible void *memmove(void *dest, const void *src, size_t count)
+{
+	return __memmove(dest, src, count);
+}
+EXPORT_SYMBOL(memmove);
+#endif
+
+#endif

@@ -5,7 +5,6 @@
 
 #include <linux/module.h>
 #include <linux/device.h>
-#include <linux/of_device.h>
 #include <linux/platform_device.h>
 #include <linux/devfreq.h>
 #include <linux/pm_opp.h>
@@ -370,7 +369,7 @@ static int imx8m_ddrc_probe(struct platform_device *pdev)
 	const char *gov = DEVFREQ_GOV_USERSPACE;
 	int ret;
 
-	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
+	priv = devm_kzalloc_obj(dev, *priv);
 	if (!priv)
 		return -ENOMEM;
 

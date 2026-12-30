@@ -1,6 +1,9 @@
 #ifndef _LKL_H
 #define _LKL_H
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include "lkl_autoconf.h"
 
 #ifdef __cplusplus
@@ -21,6 +24,7 @@ extern "C" {
 #undef __unused
 
 #include <lkl/asm/syscalls.h>
+#include <lkl/asm/lkl_long.h>
 
 #pragma pop_macro("__unused")
 
@@ -64,13 +68,12 @@ static inline int lkl_sys_fstatfs(unsigned int fd, struct lkl_statfs *buf)
 	return lkl_sys_fstatfs64(fd, sizeof(*buf), buf);
 }
 
-#define lkl_sys_nanosleep lkl_sys_nanosleep_time32
-static inline int lkl_sys_nanosleep_time32(struct lkl_timespec *rqtp,
-					   struct lkl_timespec *rmtp)
+static inline int lkl_sys_nanosleep(struct __lkl__kernel_timespec *rqtp,
+				    struct __lkl__kernel_timespec *rmtp)
 {
-	long p[6] = {(long)rqtp, (long)rmtp, 0, 0, 0, 0};
+	lkl_long_t p[6] = {LKL_CLOCK_MONOTONIC, 0, (lkl_long_t)rqtp, (lkl_long_t)rmtp, 0};
 
-	return lkl_syscall(__lkl__NR_nanosleep, p);
+	return lkl_syscall(__lkl__NR_clock_nanosleep_time64, p);
 }
 
 #endif
@@ -94,7 +97,7 @@ static inline long long lkl_sys_lseek(unsigned int fd, __lkl__kernel_loff_t off,
 				      unsigned int whence)
 {
 	long long res;
-	long ret = lkl_sys_llseek(fd, off >> 32, off & 0xffffffff, &res, whence);
+	lkl_long_t ret = lkl_sys_llseek(fd, off >> 32, off & 0xffffffff, &res, whence);
 
 	return ret < 0 ? ret : res;
 }
@@ -103,7 +106,7 @@ static inline long long lkl_sys_lseek(unsigned int fd, __lkl__kernel_loff_t off,
 static inline void *lkl_sys_mmap(void *addr, size_t length, int prot, int flags,
 				 int fd, off_t offset)
 {
-	return (void *)lkl_sys_mmap_pgoff((long)addr, length, prot, flags, fd,
+	return (void *)lkl_sys_mmap_pgoff((lkl_long_t)addr, length, prot, flags, fd,
 					  offset >> 12);
 }
 
@@ -113,7 +116,7 @@ static inline void *lkl_sys_mmap(void *addr, size_t length, int prot, int flags,
 /**
  * lkl_sys_open - wrapper for lkl_sys_openat
  */
-static inline long lkl_sys_open(const char *file, int flags, int mode)
+static inline lkl_long_t lkl_sys_open(const char *file, int flags, int mode)
 {
 	return lkl_sys_openat(LKL_AT_FDCWD, file, flags, mode);
 }
@@ -121,7 +124,7 @@ static inline long lkl_sys_open(const char *file, int flags, int mode)
 /**
  * lkl_sys_creat - wrapper for lkl_sys_openat
  */
-static inline long lkl_sys_creat(const char *file, int mode)
+static inline lkl_long_t lkl_sys_creat(const char *file, int mode)
 {
 	return lkl_sys_openat(LKL_AT_FDCWD, file,
 			      LKL_O_CREAT|LKL_O_WRONLY|LKL_O_TRUNC, mode);
@@ -133,7 +136,7 @@ static inline long lkl_sys_creat(const char *file, int mode)
 /**
  * lkl_sys_access - wrapper for lkl_sys_faccessat
  */
-static inline long lkl_sys_access(const char *file, int mode)
+static inline lkl_long_t lkl_sys_access(const char *file, int mode)
 {
 	return lkl_sys_faccessat(LKL_AT_FDCWD, file, mode);
 }
@@ -143,7 +146,7 @@ static inline long lkl_sys_access(const char *file, int mode)
 /**
  * lkl_sys_chown - wrapper for lkl_sys_fchownat
  */
-static inline long lkl_sys_chown(const char *path, lkl_uid_t uid, lkl_gid_t gid)
+static inline lkl_long_t lkl_sys_chown(const char *path, lkl_uid_t uid, lkl_gid_t gid)
 {
 	return lkl_sys_fchownat(LKL_AT_FDCWD, path, uid, gid, 0);
 }
@@ -153,7 +156,7 @@ static inline long lkl_sys_chown(const char *path, lkl_uid_t uid, lkl_gid_t gid)
 /**
  * lkl_sys_chmod - wrapper for lkl_sys_fchmodat
  */
-static inline long lkl_sys_chmod(const char *path, mode_t mode)
+static inline lkl_long_t lkl_sys_chmod(const char *path, mode_t mode)
 {
 	return lkl_sys_fchmodat(LKL_AT_FDCWD, path, mode);
 }
@@ -163,7 +166,7 @@ static inline long lkl_sys_chmod(const char *path, mode_t mode)
 /**
  * lkl_sys_link - wrapper for lkl_sys_linkat
  */
-static inline long lkl_sys_link(const char *existing, const char *new)
+static inline lkl_long_t lkl_sys_link(const char *existing, const char *new)
 {
 	return lkl_sys_linkat(LKL_AT_FDCWD, existing, LKL_AT_FDCWD, new, 0);
 }
@@ -173,7 +176,7 @@ static inline long lkl_sys_link(const char *existing, const char *new)
 /**
  * lkl_sys_unlink - wrapper for lkl_sys_unlinkat
  */
-static inline long lkl_sys_unlink(const char *path)
+static inline lkl_long_t lkl_sys_unlink(const char *path)
 {
 	return lkl_sys_unlinkat(LKL_AT_FDCWD, path, 0);
 }
@@ -183,7 +186,7 @@ static inline long lkl_sys_unlink(const char *path)
 /**
  * lkl_sys_symlink - wrapper for lkl_sys_symlinkat
  */
-static inline long lkl_sys_symlink(const char *existing, const char *new)
+static inline lkl_long_t lkl_sys_symlink(const char *existing, const char *new)
 {
 	return lkl_sys_symlinkat(existing, LKL_AT_FDCWD, new);
 }
@@ -193,7 +196,7 @@ static inline long lkl_sys_symlink(const char *existing, const char *new)
 /**
  * lkl_sys_readlink - wrapper for lkl_sys_readlinkat
  */
-static inline long lkl_sys_readlink(const char *path, char *buf, size_t bufsize)
+static inline lkl_long_t lkl_sys_readlink(const char *path, char *buf, size_t bufsize)
 {
 	return lkl_sys_readlinkat(LKL_AT_FDCWD, path, buf, bufsize);
 }
@@ -203,7 +206,7 @@ static inline long lkl_sys_readlink(const char *path, char *buf, size_t bufsize)
 /**
  * lkl_sys_rename - wrapper for lkl_sys_renameat
  */
-static inline long lkl_sys_rename(const char *old, const char *new)
+static inline lkl_long_t lkl_sys_rename(const char *old, const char *new)
 {
 	return lkl_sys_renameat(LKL_AT_FDCWD, old, LKL_AT_FDCWD, new);
 }
@@ -213,7 +216,7 @@ static inline long lkl_sys_rename(const char *old, const char *new)
 /**
  * lkl_sys_mkdir - wrapper for lkl_sys_mkdirat
  */
-static inline long lkl_sys_mkdir(const char *path, mode_t mode)
+static inline lkl_long_t lkl_sys_mkdir(const char *path, mode_t mode)
 {
 	return lkl_sys_mkdirat(LKL_AT_FDCWD, path, mode);
 }
@@ -223,7 +226,7 @@ static inline long lkl_sys_mkdir(const char *path, mode_t mode)
 /**
  * lkl_sys_rmdir - wrapper for lkl_sys_unlinkrat
  */
-static inline long lkl_sys_rmdir(const char *path)
+static inline lkl_long_t lkl_sys_rmdir(const char *path)
 {
 	return lkl_sys_unlinkat(LKL_AT_FDCWD, path, LKL_AT_REMOVEDIR);
 }
@@ -233,7 +236,7 @@ static inline long lkl_sys_rmdir(const char *path)
 /**
  * lkl_sys_mknod - wrapper for lkl_sys_mknodat
  */
-static inline long lkl_sys_mknod(const char *path, mode_t mode, dev_t dev)
+static inline lkl_long_t lkl_sys_mknod(const char *path, mode_t mode, dev_t dev)
 {
 	return lkl_sys_mknodat(LKL_AT_FDCWD, path, mode, dev);
 }
@@ -243,7 +246,7 @@ static inline long lkl_sys_mknod(const char *path, mode_t mode, dev_t dev)
 /**
  * lkl_sys_pipe - wrapper for lkl_sys_pipe2
  */
-static inline long lkl_sys_pipe(int fd[2])
+static inline lkl_long_t lkl_sys_pipe(int fd[2])
 {
 	return lkl_sys_pipe2(fd, 0);
 }
@@ -253,7 +256,7 @@ static inline long lkl_sys_pipe(int fd[2])
 /**
  * lkl_sys_send - wrapper for lkl_sys_sendto
  */
-static inline long lkl_sys_send(int fd, void *buf, size_t len, int flags)
+static inline lkl_long_t lkl_sys_send(int fd, void *buf, size_t len, int flags)
 {
 	return lkl_sys_sendto(fd, buf, len, flags, 0, 0);
 }
@@ -263,7 +266,7 @@ static inline long lkl_sys_send(int fd, void *buf, size_t len, int flags)
 /**
  * lkl_sys_recv - wrapper for lkl_sys_recvfrom
  */
-static inline long lkl_sys_recv(int fd, void *buf, size_t len, int flags)
+static inline lkl_long_t lkl_sys_recv(int fd, void *buf, size_t len, int flags)
 {
 	return lkl_sys_recvfrom(fd, buf, len, flags, 0, 0);
 }
@@ -273,25 +276,20 @@ static inline long lkl_sys_recv(int fd, void *buf, size_t len, int flags)
 /**
  * lkl_sys_select - wrapper for lkl_sys_pselect
  */
-static inline long lkl_sys_select(int n, lkl_fd_set *rfds, lkl_fd_set *wfds,
+static inline lkl_long_t lkl_sys_select(int n, lkl_fd_set *rfds, lkl_fd_set *wfds,
 				  lkl_fd_set *efds, struct lkl_timeval *tv)
 {
-	long data[2] = { 0, _LKL_NSIG/8 };
-	struct lkl_timespec ts;
-	lkl_time_t extra_secs;
-	const lkl_time_t max_time = ((1ULL<<8)*sizeof(time_t)-1)-1;
+	lkl_long_t data[2] = { 0, _LKL_NSIG/8 };
+	struct __lkl__kernel_timespec ts;
 
 	if (tv) {
 		if (tv->tv_sec < 0 || tv->tv_usec < 0)
 			return -LKL_EINVAL;
 
-		extra_secs = tv->tv_usec / 1000000;
-		ts.tv_nsec = tv->tv_usec % 1000000 * 1000;
-		ts.tv_sec = extra_secs > max_time - tv->tv_sec ?
-			max_time : tv->tv_sec + extra_secs;
+		ts.tv_sec = tv->tv_sec;
+		ts.tv_nsec = tv->tv_usec * 1000;
 	}
-	return lkl_sys_pselect6(n, rfds, wfds, efds, tv ?
-				(struct __lkl__kernel_timespec *)&ts : 0, data);
+	return lkl_sys_pselect6(n, rfds, wfds, efds, tv ?  &ts : 0, data);
 }
 #endif
 
@@ -299,13 +297,17 @@ static inline long lkl_sys_select(int n, lkl_fd_set *rfds, lkl_fd_set *wfds,
 /**
  * lkl_sys_poll - wrapper for lkl_sys_ppoll
  */
-static inline long lkl_sys_poll(struct lkl_pollfd *fds, int n, int timeout)
+static inline lkl_long_t lkl_sys_poll(struct lkl_pollfd *fds, int n, int timeout)
 {
-	return lkl_sys_ppoll(fds, n, timeout >= 0 ?
-			     (struct __lkl__kernel_timespec *)
-			     &((struct lkl_timespec){ .tv_sec = timeout/1000,
-				   .tv_nsec = timeout%1000*1000000 }) : 0,
-			     0, _LKL_NSIG/8);
+	struct __lkl__kernel_timespec ts;
+
+	if (timeout >= 0)
+		ts = (struct __lkl__kernel_timespec){
+			.tv_sec = timeout / 1000,
+			.tv_nsec = timeout % 1000 * 1000000,
+		};
+
+	return lkl_sys_ppoll(fds, n, timeout >= 0 ? &ts : 0, 0, _LKL_NSIG/8);
 }
 #endif
 
@@ -313,7 +315,7 @@ static inline long lkl_sys_poll(struct lkl_pollfd *fds, int n, int timeout)
 /**
  * lkl_sys_epoll_create - wrapper for lkl_sys_epoll_create1
  */
-static inline long lkl_sys_epoll_create(int size)
+static inline lkl_long_t lkl_sys_epoll_create(int size)
 {
 	return lkl_sys_epoll_create1(0);
 }
@@ -323,7 +325,7 @@ static inline long lkl_sys_epoll_create(int size)
 /**
  * lkl_sys_epoll_wait - wrapper for lkl_sys_epoll_pwait
  */
-static inline long lkl_sys_epoll_wait(int fd, struct lkl_epoll_event *ev,
+static inline lkl_long_t lkl_sys_epoll_wait(int fd, struct lkl_epoll_event *ev,
 				      int cnt, int to)
 {
 	return lkl_sys_epoll_pwait(fd, ev, cnt, to, 0, _LKL_NSIG/8);
@@ -430,7 +432,7 @@ int lkl_get_virtio_blkdev(int disk_id, unsigned int part, uint32_t *pdevid);
  * @mnt_str_len - size of mnt_str
  * @returns - 0 on success, a negative value on error
  */
-long lkl_mount_dev(unsigned int disk_id, unsigned int part, const char *fs_type,
+lkl_long_t lkl_mount_dev(unsigned int disk_id, unsigned int part, const char *fs_type,
 		   int flags, const char *opts,
 		   char *mnt_str, unsigned int mnt_str_len);
 
@@ -449,7 +451,7 @@ long lkl_mount_dev(unsigned int disk_id, unsigned int part, const char *fs_type,
  * @mnt_str_len - size of mnt_str
  * @returns - 0 on success, a negative value on error
  */
-long lkl_mount_blkdev(unsigned int dev, const char *fs_type, int flags,
+lkl_long_t lkl_mount_blkdev(unsigned int dev, const char *fs_type, int flags,
 		      const char *opts, char *mnt_str,
 		      unsigned int mnt_str_len);
 
@@ -466,8 +468,8 @@ long lkl_mount_blkdev(unsigned int dev, const char *fs_type, int flags,
  * umount can succeed
  * @returns - 0 on success, a negative value on error
  */
-long lkl_umount_dev(unsigned int disk_id, unsigned int part, int flags,
-		    long timeout_ms);
+lkl_long_t lkl_umount_dev(unsigned int disk_id, unsigned int part, int flags,
+		    lkl_long_t timeout_ms);
 
 /**
  * lkl_umount_blkdev - umount a block device
@@ -480,7 +482,7 @@ long lkl_umount_dev(unsigned int disk_id, unsigned int part, int flags,
  * umount can succeed
  * @returns - 0 on success, a negative value on error
  */
-long lkl_umount_blkdev(unsigned int dev, int flags, long timeout_ms);
+lkl_long_t lkl_umount_blkdev(unsigned int dev, int flags, lkl_long_t timeout_ms);
 
 /**
  * lkl_umount_timeout - umount filesystem with timeout
@@ -491,7 +493,7 @@ long lkl_umount_blkdev(unsigned int dev, int flags, long timeout_ms);
  * umount can succeed
  * @returns - 0 on success, a negative value on error
  */
-long lkl_umount_timeout(char *path, int flags, long timeout_ms);
+lkl_long_t lkl_umount_timeout(char *path, int flags, lkl_long_t timeout_ms);
 
 /**
  * lkl_opendir - open a directory
@@ -576,6 +578,15 @@ int lkl_if_down(int ifindex);
  * @returns - return 0 if no error: otherwise negative value returns
  */
 int lkl_if_set_mtu(int ifindex, int mtu);
+
+/**
+ * lkl_if_set_mac - set MAC address on interface
+ *
+ * @ifindex - the ifindex of the interface
+ * @addr - 6-byte MAC address
+ * @returns - return 0 if no error: otherwise negative value returns
+ */
+int lkl_if_set_mac(int ifindex, void *addr);
 
 /**
  * lkl_if_set_ipv4 - set IPv4 address on interface
@@ -726,7 +737,7 @@ int lkl_netdev_get_ifindex(int id);
  * on host in advance
  * @offload - offload bits for the device
  */
-#ifdef LKL_HOST_CONFIG_VIRTIO_NET
+#ifdef LKL_HOST_CONFIG_VIRTIO_NET_FD
 struct lkl_netdev *lkl_netdev_tap_create(const char *ifname, int offload);
 #else
 static inline struct lkl_netdev *
@@ -776,7 +787,7 @@ static inline struct lkl_netdev *lkl_netdev_vde_create(const char *switch_path)
  *
  * @ifname - interface name for the snoop device.
  */
-#ifdef LKL_HOST_CONFIG_VIRTIO_NET
+#ifdef LKL_HOST_CONFIG_VIRTIO_NET_FD
 struct lkl_netdev *lkl_netdev_raw_create(const char *ifname);
 #else
 static inline struct lkl_netdev *lkl_netdev_raw_create(const char *ifname)
@@ -811,7 +822,7 @@ lkl_netdev_macvtap_create(const char *path, int offload)
  * on host in advance. delimiter is "|". e.g. "rx_name|tx_name".
  * @offload - offload bits for the device
  */
-#ifdef LKL_HOST_CONFIG_VIRTIO_NET
+#ifdef LKL_HOST_CONFIG_VIRTIO_NET_FD
 struct lkl_netdev *lkl_netdev_pipe_create(const char *ifname, int offload);
 #else
 static inline struct lkl_netdev *
@@ -821,16 +832,77 @@ lkl_netdev_pipe_create(const char *ifname, int offload)
 }
 #endif
 
-/*
- * lkl_register_dbg_handler- register a signal handler that loads a debug lib.
+/**
+ * lkl_netdev_winatp_create - create tap-windows net_device for the virtio
+ * net backend
  *
- * The signal handler is triggered by Ctrl-Z. It creates a new pthread which
- * call dbg_entrance().
- *
- * If you run the program from shell script, make sure you ignore SIGTSTP by
- * "trap '' TSTP" in the shell script.
+ * @params - a name for this device.
  */
-void lkl_register_dbg_handler(void);
+#if defined(LKL_HOST_CONFIG_NT) && defined(LKL_HOST_CONFIG_VIRTIO_NET)
+struct lkl_netdev *lkl_netdev_wintap_create(const char *ifparams);
+#else
+static inline struct lkl_netdev *
+lkl_netdev_wintap_create(const char *ifparams)
+{
+	return NULL;
+}
+#endif
+
+/**
+ * lkl_netdev_slirp_create - create slirp net_device for the virtio net backend
+ *
+ * Provides user-mode TCP/IP networking without requiring root privileges.
+ * Guest network is 10.0.2.0/24 with gateway at 10.0.2.2 and DNS at 10.0.2.3.
+ * Use lkl_netdev_slirp_add_hostfwd() for port forwarding from host to guest.
+ */
+#ifdef LKL_HOST_CONFIG_VIRTIO_NET_SLIRP
+struct lkl_netdev *lkl_netdev_slirp_create(void);
+
+/**
+ * lkl_netdev_slirp_add_hostfwd - add port forwarding from host to guest
+ *
+ * @nd - netdev returned by lkl_netdev_slirp_create()
+ * @is_udp - 1 for UDP, 0 for TCP
+ * @host_addr - host address to listen on (e.g. "0.0.0.0")
+ * @host_port - host port number
+ * @guest_addr - guest address (e.g. "10.0.2.15")
+ * @guest_port - guest port number
+ * @returns 0 on success, -1 on failure
+ */
+int lkl_netdev_slirp_add_hostfwd(struct lkl_netdev *nd, int is_udp,
+				  const char *host_addr, int host_port,
+				  const char *guest_addr, int guest_port);
+
+/**
+ * lkl_netdev_slirp_remove_hostfwd - remove a port forwarding rule
+ *
+ * @nd - netdev returned by lkl_netdev_slirp_create()
+ * @is_udp - 1 for UDP, 0 for TCP
+ * @host_addr - host address
+ * @host_port - host port number
+ * @returns 0 on success, -1 on failure
+ */
+int lkl_netdev_slirp_remove_hostfwd(struct lkl_netdev *nd, int is_udp,
+				     const char *host_addr, int host_port);
+#else
+static inline struct lkl_netdev *lkl_netdev_slirp_create(void)
+{
+	return NULL;
+}
+static inline int
+lkl_netdev_slirp_add_hostfwd(struct lkl_netdev *nd, int is_udp,
+			      const char *host_addr, int host_port,
+			      const char *guest_addr, int guest_port)
+{
+	return -1;
+}
+static inline int
+lkl_netdev_slirp_remove_hostfwd(struct lkl_netdev *nd, int is_udp,
+				 const char *host_addr, int host_port)
+{
+	return -1;
+}
+#endif
 
 /**
  * lkl_add_neighbor - add a permanent arp entry

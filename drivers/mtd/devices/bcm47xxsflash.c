@@ -290,7 +290,7 @@ static int bcm47xxsflash_bcma_probe(struct platform_device *pdev)
 	struct resource *res;
 	int err;
 
-	b47s = devm_kzalloc(dev, sizeof(*b47s), GFP_KERNEL);
+	b47s = devm_kzalloc_obj(dev, *b47s);
 	if (!b47s)
 		return -ENOMEM;
 
@@ -357,14 +357,12 @@ static int bcm47xxsflash_bcma_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int bcm47xxsflash_bcma_remove(struct platform_device *pdev)
+static void bcm47xxsflash_bcma_remove(struct platform_device *pdev)
 {
 	struct bcm47xxsflash *b47s = platform_get_drvdata(pdev);
 
 	mtd_device_unregister(&b47s->mtd);
 	iounmap(b47s->window);
-
-	return 0;
 }
 
 static struct platform_driver bcma_sflash_driver = {

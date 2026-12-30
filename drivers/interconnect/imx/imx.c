@@ -181,7 +181,7 @@ static struct icc_node *imx_icc_node_add(struct imx_icc_provider *imx_provider,
 		return ERR_PTR(-EEXIST);
 	}
 
-	node_data = devm_kzalloc(dev, sizeof(*node_data), GFP_KERNEL);
+	node_data = devm_kzalloc_obj(dev, *node_data);
 	if (!node_data) {
 		icc_node_destroy(node->id);
 		return ERR_PTR(-ENOMEM);
@@ -279,13 +279,12 @@ int imx_icc_register(struct platform_device *pdev,
 
 	/* icc_onecell_data is indexed by node_id, unlike nodes param */
 	num_nodes = get_max_node_id(nodes, nodes_count) + 1;
-	data = devm_kzalloc(dev, struct_size(data, nodes, num_nodes),
-			    GFP_KERNEL);
+	data = devm_kzalloc_flex(dev, *data, nodes, num_nodes);
 	if (!data)
 		return -ENOMEM;
 	data->num_nodes = num_nodes;
 
-	imx_provider = devm_kzalloc(dev, sizeof(*imx_provider), GFP_KERNEL);
+	imx_provider = devm_kzalloc_obj(dev, *imx_provider);
 	if (!imx_provider)
 		return -ENOMEM;
 	provider = &imx_provider->provider;
@@ -295,6 +294,9 @@ int imx_icc_register(struct platform_device *pdev,
 	provider->xlate = of_icc_xlate_onecell;
 	provider->data = data;
 	provider->dev = dev->parent;
+
+	icc_provider_init(provider);
+
 	platform_set_drvdata(pdev, imx_provider);
 
 	if (settings) {
@@ -306,32 +308,30 @@ int imx_icc_register(struct platform_device *pdev,
 		}
 	}
 
-	ret = icc_provider_add(provider);
-	if (ret) {
-		dev_err(dev, "error adding interconnect provider: %d\n", ret);
-		return ret;
-	}
-
 	ret = imx_icc_register_nodes(imx_provider, nodes, nodes_count, settings);
 	if (ret)
-		goto provider_del;
+		return ret;
+
+	ret = icc_provider_register(provider);
+	if (ret)
+		goto err_unregister_nodes;
 
 	return 0;
 
-provider_del:
-	icc_provider_del(provider);
+err_unregister_nodes:
+	imx_icc_unregister_nodes(&imx_provider->provider);
 	return ret;
 }
 EXPORT_SYMBOL_GPL(imx_icc_register);
 
-int imx_icc_unregister(struct platform_device *pdev)
+void imx_icc_unregister(struct platform_device *pdev)
 {
 	struct imx_icc_provider *imx_provider = platform_get_drvdata(pdev);
 
+	icc_provider_deregister(&imx_provider->provider);
 	imx_icc_unregister_nodes(&imx_provider->provider);
-
-	return icc_provider_del(&imx_provider->provider);
 }
 EXPORT_SYMBOL_GPL(imx_icc_unregister);
 
+MODULE_DESCRIPTION("Interconnect framework driver for i.MX SoC");
 MODULE_LICENSE("GPL v2");

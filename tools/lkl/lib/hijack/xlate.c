@@ -3,7 +3,6 @@
 #include <fcntl.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
-#include <linux/sockios.h>
 #undef st_atime
 #undef st_mtime
 #undef st_ctime
@@ -542,6 +541,14 @@ int lkl_solevel_xlate(int solevel)
 
 	return solevel;
 }
+
+#ifndef SIOCGSTAMP
+#define SIOCGSTAMP SIOCGSTAMP_OLD
+#endif
+
+#ifndef SIOCGSTAMPNS
+#define SIOCGSTAMPNS  SIOCGSTAMPNS_OLD
+#endif
 
 unsigned long lkl_ioctl_req_xlate(unsigned long req)
 {

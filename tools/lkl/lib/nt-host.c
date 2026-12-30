@@ -6,8 +6,6 @@
 #include "iomem.h"
 #include "jmp_buf.h"
 
-#define DIFF_1601_TO_1970_IN_100NS (11644473600L * 10000000L)
-
 struct lkl_mutex {
 	int recursive;
 	HANDLE handle;
@@ -78,19 +76,49 @@ static void mutex_free(struct lkl_mutex *_mutex)
 	free(_mutex);
 }
 
+struct nt_thread {
+	HANDLE handle;
+	void (*fn)(void *arg);
+	void *arg;
+};
+
+static _Thread_local struct nt_thread *self;
+
+static DWORD WINAPI thread_start(void *arg)
+{
+	struct nt_thread *thread = arg;
+
+	self = thread;
+	thread->fn(thread->arg);
+	return 0;
+}
+
 static lkl_thread_t thread_create(void (*fn)(void *), void *arg)
 {
-	DWORD WINAPI (*win_fn)(LPVOID arg) = (DWORD WINAPI (*)(LPVOID))fn;
-	HANDLE h = CreateThread(NULL, 0, win_fn, arg, 0, NULL);
+	struct nt_thread *thread = malloc(sizeof(*thread));
 
-	if (!h)
+	if (!thread)
 		return 0;
+	thread->fn = fn;
+	thread->arg = arg;
+	thread->handle = CreateThread(NULL, 0, thread_start, thread,
+				      CREATE_SUSPENDED, NULL);
+	if (!thread->handle) {
+		free(thread);
+		return 0;
+	}
 
-	return GetThreadId(h);
+	ResumeThread(thread->handle);
+	return (lkl_thread_t)thread;
 }
 
 static void thread_detach(void)
 {
+	if (self) {
+		CloseHandle(self->handle);
+		free(self);
+		self = NULL;
+	}
 }
 
 static void thread_exit(void)
@@ -100,25 +128,18 @@ static void thread_exit(void)
 
 static int thread_join(lkl_thread_t tid)
 {
-	int ret;
-	HANDLE *h;
+	struct nt_thread *thread = (struct nt_thread *)tid;
+	DWORD ret = WaitForSingleObject(thread->handle, INFINITE);
 
-	h = OpenThread(SYNCHRONIZE, FALSE, tid);
-	if (!h)
-		lkl_printf("%s: can't get thread handle\n", __func__);
-
-	ret = WaitForSingleObject(h, INFINITE);
-	if (ret)
-		lkl_printf("%s: %d\n", __func__, ret);
-
-	CloseHandle(h);
-
-	return ret ? -1 : 0;
+	CloseHandle(thread->handle);
+	free(thread);
+	return ret == WAIT_OBJECT_0 ? 0 : -1;
 }
 
 static lkl_thread_t thread_self(void)
 {
-	return GetThreadId(GetCurrentThread());
+	/* External host threads need an identity but are never joined. */
+	return self ? (lkl_thread_t)self : (lkl_thread_t)&self;
 }
 
 static int thread_equal(lkl_thread_t a, lkl_thread_t b)
@@ -157,76 +178,71 @@ static void *tls_get(struct lkl_tls_key *key)
 }
 
 
-/*
- * With 64 bits, we can cover about 583 years at a nanosecond resolution.
- * Windows counts time from 1601 so we do have about 100 years before we
- * overflow.
- */
 static unsigned long long time_ns(void)
 {
-	SYSTEMTIME st;
-	FILETIME ft;
-	ULARGE_INTEGER uli;
+	LARGE_INTEGER freq, now;
+	unsigned long long counts, f;
 
-	GetSystemTime(&st);
-	SystemTimeToFileTime(&st, &ft);
-	uli.LowPart = ft.dwLowDateTime;
-	uli.HighPart = ft.dwHighDateTime;
+	QueryPerformanceFrequency(&freq);
+	QueryPerformanceCounter(&now);
+	counts = now.QuadPart;
+	f = freq.QuadPart;
 
-	return (uli.QuadPart - DIFF_1601_TO_1970_IN_100NS) * 100;
+	return (counts / f) * 1000000000ULL +
+	       (counts % f) * 1000000000ULL / f;
 }
 
 struct timer {
-	HANDLE queue;
-	void (*callback)(void *);
-	void *arg;
+	PTP_TIMER timer;
+	void (*callback)(void);
 };
 
-static void *timer_alloc(void (*fn)(void *), void *arg)
+static void CALLBACK timer_callback(PTP_CALLBACK_INSTANCE instance, void *arg,
+				    PTP_TIMER timer)
 {
-	struct timer *t;
+	struct timer *t = arg;
 
-	t = malloc(sizeof(*t));
+	t->callback();
+}
+
+static void *timer_alloc(void (*fn)(void))
+{
+	struct timer *t = malloc(sizeof(*t));
+
 	if (!t)
 		return NULL;
 
-	t->queue = CreateTimerQueue();
-	if (!t->queue) {
+	t->callback = fn;
+	t->timer = CreateThreadpoolTimer(timer_callback, t, NULL);
+	if (!t->timer) {
 		free(t);
 		return NULL;
 	}
 
-	t->callback = fn;
-	t->arg = arg;
-
 	return t;
 }
 
-static void CALLBACK timer_callback(void *arg, BOOLEAN TimerOrWaitFired)
+static int timer_set_oneshot(void *timer, lkl_ulong_t ns)
 {
-	struct timer *t = (struct timer *)arg;
+	struct timer *t = timer;
+	LARGE_INTEGER due;
+	FILETIME time;
 
-	if (TimerOrWaitFired)
-		t->callback(t->arg);
-}
-
-static int timer_set_oneshot(void *timer, unsigned long ns)
-{
-	struct timer *t = (struct timer *)timer;
-	HANDLE tmp;
-
-	return !CreateTimerQueueTimer(&tmp, t->queue, timer_callback, t,
-				      ns / 1000000, 0, 0);
+	/* Negative times are relative, in units of 100 ns. */
+	due.QuadPart = -((LONGLONG)(ns / 100) + !!(ns % 100));
+	time.dwLowDateTime = due.LowPart;
+	time.dwHighDateTime = due.HighPart;
+	SetThreadpoolTimer(t->timer, &time, 0, 0);
+	return 0;
 }
 
 static void timer_free(void *timer)
 {
-	struct timer *t = (struct timer *)timer;
-	HANDLE completion;
+	struct timer *t = timer;
 
-	completion = CreateEvent(NULL, FALSE, FALSE, NULL);
-	DeleteTimerQueueEx(t->queue, completion);
-	WaitForSingleObject(completion, INFINITE);
+	SetThreadpoolTimer(t->timer, NULL, 0, 0);
+	WaitForThreadpoolTimerCallbacks(t->timer, TRUE);
+	CloseThreadpoolTimer(t->timer);
 	free(t);
 }
 
@@ -243,18 +259,31 @@ static void print(const char *str, int len)
 	write(1, str, len);
 }
 
-static long gettid(void)
-{
-	return GetCurrentThreadId();
-}
-
-static void *mem_alloc(unsigned long size)
+static void *mem_alloc(lkl_ulong_t size)
 {
 	return malloc(size);
 }
 
+static void *nt_memcpy(void *dest, const void *src, lkl_ulong_t n)
+{
+	return memcpy(dest, src, (size_t)n);
+}
+
+static void *nt_memset(void *s, int c, lkl_ulong_t n)
+{
+	return memset(s, c, (size_t)n);
+}
+
+static void *nt_memmove(void *dest, const void *src, lkl_ulong_t n)
+{
+	return memmove(dest, src, (size_t)n);
+}
+
 struct lkl_host_operations lkl_host_ops = {
 	.panic = panic,
+	.memcpy = nt_memcpy,
+	.memset = nt_memset,
+	.memmove = nt_memmove,
 	.thread_create = thread_create,
 	.thread_detach = thread_detach,
 	.thread_exit = thread_exit,
@@ -283,7 +312,6 @@ struct lkl_host_operations lkl_host_ops = {
 	.ioremap = lkl_ioremap,
 	.iomem_access = lkl_iomem_access,
 	.virtio_devices = lkl_virtio_devs,
-	.gettid = gettid,
 	.jmp_buf_set = jmp_buf_set,
 	.jmp_buf_longjmp = jmp_buf_longjmp,
 };

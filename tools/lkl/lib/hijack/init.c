@@ -100,6 +100,7 @@ static int config_load(void)
 		perror("config buf malloc");
 		return -1;
 	}
+	memset(buf, 0, len * sizeof(char) + 1);
 	ret = read(fd, buf, len);
 	if (ret < 0) {
 		perror("config file read");
@@ -111,8 +112,8 @@ static int config_load(void)
 	return ret;
 }
 
-void __attribute__((constructor))
-hijack_init(void)
+void
+__hijack_init(void)
 {
 	int ret, i, dev_null;
 	int single_cpu_mode = 0;
@@ -121,6 +122,12 @@ hijack_init(void)
 	ret = config_load();
 	if (ret < 0)
 		return;
+
+	ret = lkl_init(&lkl_host_ops);
+	if (ret) {
+		fprintf(stderr, "can't init lkl: %s\n", lkl_strerror(ret));
+		return;
+	}
 
 	/* reflect pre-configuration */
 	lkl_load_config_pre(cfg);
@@ -178,9 +185,10 @@ hijack_init(void)
 	}
 #endif
 
-	ret = lkl_start_kernel(&lkl_host_ops, cfg->boot_cmdline);
+	ret = lkl_start_kernel(cfg->boot_cmdline);
 	if (ret) {
 		fprintf(stderr, "can't start kernel: %s\n", lkl_strerror(ret));
+		lkl_cleanup();
 		return;
 	}
 
@@ -217,8 +225,17 @@ hijack_init(void)
 	lkl_load_config_post(cfg);
 }
 
-void __attribute__((destructor))
-hijack_fini(void)
+void __attribute__((constructor))
+hijack_init(void)
+{
+	if (getenv("LKL_HIJACK_ZPOLINE"))
+		return;
+
+	return __hijack_init();
+}
+
+void
+__hijack_fini(void)
 {
 	int i;
 	int err;
@@ -246,4 +263,15 @@ hijack_fini(void)
 	err = lkl_sys_halt();
 	if (err)
 		fprintf(stderr, "lkl_sys_halt: %s\n", lkl_strerror(err));
+
+	lkl_cleanup();
+}
+
+void __attribute__((destructor))
+hijack_fini(void)
+{
+	if (getenv("LKL_HIJACK_ZPOLINE"))
+		return;
+
+	return __hijack_fini();
 }

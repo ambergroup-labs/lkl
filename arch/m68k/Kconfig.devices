@@ -19,6 +19,7 @@ config HEARTBEAT
 # We have a dedicated heartbeat LED. :-)
 config PROC_HARDWARE
 	bool "/proc/hardware support"
+	depends on PROC_FS
 	help
 	  Say Y here to support the /proc/hardware file, which gives you
 	  access to information about the machine you're running on,
@@ -65,6 +66,18 @@ config ATARI_ETHERNAT
 
 	  To compile the actual ethernet driver, choose Y or M for the SMC91X
 	  option in the network device section; the module will be called smc91x.
+
+config ATARI_SVETHLANA
+	bool "Atari SuperVidel SVEthLANa Ethernet support"
+	depends on ATARI
+	help
+	  Say Y to include support for the SVEthLANa network adapter built
+	  into the SuperVidel FPGA. SuperVidel firmware version 10 or newer
+	  is required (older firmware lacks the Ethernet DMA).
+
+	  To compile the actual ethernet driver, choose Y or M for the ETHOC
+	  option in the network device section; the module will be called
+	  ethoc.
 
 config ATARI_ETHERNEC
 	bool "Atari EtherNEC Ethernet support"

@@ -1,26 +1,31 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#define _GNU_SOURCE
+#include <fcntl.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <string.h>
 #include <errno.h>
 #include <unistd.h>
-#define FUSE_USE_VERSION 26
-#include <fuse.h>
-#include <fuse/fuse_opt.h>
-#include <fuse/fuse_lowlevel.h>
+#define FUSE_USE_VERSION 35
+#include <fuse3/fuse.h>
+#include <fuse3/fuse_opt.h>
+#include <fuse3/fuse_lowlevel.h>
 #include <lkl.h>
 #include <lkl_host.h>
 
-#define LKLFUSE_VERSION "0.1"
+#define LKLFUSE_VERSION "0.3"
 
 struct lklfuse {
 	const char *file;
 	const char *log;
 	const char *type;
 	const char *opts;
+	const char *lock;
 	struct lkl_disk disk;
 	int disk_id;
 	int part;
@@ -43,6 +48,7 @@ static struct fuse_opt lklfuse_opts[] = {
 	LKLFUSE_OPT("mb=%d", mb, 0),
 	LKLFUSE_OPT("opts=%s", opts, 0),
 	LKLFUSE_OPT("part=%d", part, 0),
+	LKLFUSE_OPT("lock=%s", lock, 0),
 	FUSE_OPT_KEY("-h", KEY_HELP),
 	FUSE_OPT_KEY("--help", KEY_HELP),
 	FUSE_OPT_KEY("-V",             KEY_VERSION),
@@ -50,10 +56,12 @@ static struct fuse_opt lklfuse_opts[] = {
 	FUSE_OPT_END
 };
 
+#define ARRAY_SIZE(arr) (sizeof(arr) / sizeof(arr[0]))
+
 static void usage(void)
 {
 	printf(
-"usage: lklfuse file mountpoint [options]\n"
+"usage: lklfuse block-device mountpoint [options]\n"
 "\n"
 "general options:\n"
 "    -o opt,[opt...]        mount options\n"
@@ -63,9 +71,10 @@ static void usage(void)
 "lklfuse options:\n"
 "    -o log=FILE            log file\n"
 "    -o type=fstype         filesystem type\n"
-"    -o mb=memory in mb     ammount of memory to allocate\n"
+"    -o mb=memory           amount of memory to allocate in MB (default: 64)\n"
 "    -o part=parition       partition to mount\n"
-"    -o ro                  open file read-only\n"
+"    -o ro                  open block-device read-only\n"
+"    -o lock=FILE           only mount after taking an exclusive lock on FILE\n"
 "    -o opts=options        mount options (use \\ to escape , and =)\n"
 );
 }
@@ -88,7 +97,9 @@ static int lklfuse_opt_proc(void *data, const char *arg, int key,
 
 	case KEY_HELP:
 		usage();
-		fuse_opt_add_arg(args, "-ho");
+		/* suppress fuse usage */
+		args->argv[0] = "";
+		fuse_opt_add_arg(args, "-h");
 		fuse_main(args->argc, args->argv, NULL, NULL);
 		exit(1);
 
@@ -124,31 +135,24 @@ static void lklfuse_xlat_stat(const struct lkl_stat *in, struct stat *st)
 	st->st_ctim.tv_nsec = in->st_ctime_nsec;
 }
 
-static int lklfuse_fgetattr(const char *path, struct stat *st,
-	                    struct fuse_file_info *fi)
+static int lklfuse_getattr(const char *path, struct stat *st,
+			   struct fuse_file_info *fi)
 {
 	long ret;
 	struct lkl_stat lkl_stat;
 
-	ret = lkl_sys_fstat(fi->fh, &lkl_stat);
-	if (ret)
-		return ret;
+	/*
+	 * With nullpath_ok, path will be provided only if the struct
+	 * fuse_file_info argument is NULL.
+	 */
+	if (fi)
+		ret = lkl_sys_fstat(fi->fh, &lkl_stat);
+	else
+		ret = lkl_sys_lstat(path, &lkl_stat);
+	if (!ret)
+		lklfuse_xlat_stat(&lkl_stat, st);
 
-	lklfuse_xlat_stat(&lkl_stat, st);
-	return 0;
-}
-
-static int lklfuse_getattr(const char *path, struct stat *st)
-{
-	long ret;
-	struct lkl_stat lkl_stat;
-
-	ret = lkl_sys_lstat(path, &lkl_stat);
-	if (ret)
-		return ret;
-
-	lklfuse_xlat_stat(&lkl_stat, st);
-	return 0;
+	return ret;
 }
 
 static int lklfuse_readlink(const char *path, char *buf, size_t len)
@@ -193,9 +197,12 @@ static int lklfuse_symlink(const char *oldname, const char *newname)
 }
 
 
-static int lklfuse_rename(const char *oldname, const char *newname)
+static int lklfuse_rename(const char *oldname, const char *newname,
+			  unsigned int flags)
 {
-	return lkl_sys_rename(oldname, newname);
+	/* libfuse: *flags* may be `RENAME_EXCHANGE` or `RENAME_NOREPLACE` */
+	return lkl_sys_renameat2(LKL_AT_FDCWD, oldname, LKL_AT_FDCWD, newname,
+				 flags);
 }
 
 static int lklfuse_link(const char *oldname, const char *newname)
@@ -203,22 +210,50 @@ static int lklfuse_link(const char *oldname, const char *newname)
 	return lkl_sys_link(oldname, newname);
 }
 
-static int lklfuse_chmod(const char *path, mode_t mode)
+static int lklfuse_chmod(const char *path, mode_t mode,
+			 struct fuse_file_info *fi)
 {
-	return lkl_sys_chmod(path, mode);
+	int ret;
+
+	if (fi)
+		ret = lkl_sys_fchmod(fi->fh, mode);
+	else
+		ret = lkl_sys_fchmodat(LKL_AT_FDCWD, path, mode);
+
+	return ret;
 }
 
-
-static int lklfuse_chown(const char *path, uid_t uid, gid_t gid)
+static int lklfuse_chown(const char *path, uid_t uid, gid_t gid,
+			 struct fuse_file_info *fi)
 {
-	return lkl_sys_fchownat(LKL_AT_FDCWD, path, uid, gid,
+	int ret;
+
+	if (fi)
+		ret = lkl_sys_fchown(fi->fh, uid, gid);
+	else
+		ret = lkl_sys_fchownat(LKL_AT_FDCWD, path, uid, gid,
 				LKL_AT_SYMLINK_NOFOLLOW);
+	return ret;
 }
 
-static int lklfuse_truncate(const char *path, off_t off)
+static int lklfuse_truncate(const char *path, off_t off,
+			    struct fuse_file_info *fi)
 {
-	return lkl_sys_truncate(path, off);
+	int ret;
+
+	if (fi)
+		ret = lkl_sys_ftruncate(fi->fh, off);
+	else
+		ret = lkl_sys_truncate(path, off);
+
+	return ret;
 }
+
+#ifdef __FreeBSD__
+#define O_LARGEFILE 0
+#define O_NOATIME 0
+#define O_TMPFILE 0
+#endif
 
 static int lklfuse_open3(const char *path, bool create, mode_t mode,
 	                 struct fuse_file_info *fi)
@@ -229,14 +264,50 @@ static int lklfuse_open3(const char *path, bool create, mode_t mode,
 	if ((fi->flags & O_ACCMODE) == O_RDONLY)
 		flags = LKL_O_RDONLY;
 	else if ((fi->flags & O_ACCMODE) == O_WRONLY)
+#ifdef __FreeBSD__
+		/* FreeBSD reads the block before a partial write */
+		flags = LKL_O_RDWR;
+#else
 		flags = LKL_O_WRONLY;
+#endif
 	else if ((fi->flags & O_ACCMODE) == O_RDWR)
 		flags = LKL_O_RDWR;
 	else
 		return -EINVAL;
 
+	/*
+	 * XXX see rules in fuse3/fuse.h:
+	 * Creation (O_CREAT, O_EXCL, O_NOCTTY) flags will be filtered out /
+	 * handled by FUSE kernel...
+	 */
 	if (create)
 		flags |= LKL_O_CREAT;
+	if (fi->flags & O_TRUNC)
+		flags |= LKL_O_TRUNC;
+	if (fi->flags & O_APPEND)
+		flags |= LKL_O_APPEND;
+	if (fi->flags & O_NONBLOCK)
+		flags |= LKL_O_NONBLOCK;
+	if (fi->flags & O_DSYNC)
+		flags |= LKL_O_DSYNC;
+	if (fi->flags & O_DIRECT)
+		flags |= LKL_O_DIRECT;
+	if (fi->flags & O_LARGEFILE)
+		flags |= LKL_O_LARGEFILE;
+	if (fi->flags & O_DIRECTORY)
+		flags |= LKL_O_DIRECTORY;
+	if (fi->flags & O_NOFOLLOW)
+		flags |= LKL_O_NOFOLLOW;
+	if (fi->flags & O_NOATIME)
+		flags |= LKL_O_NOATIME;
+	if (fi->flags & O_CLOEXEC)
+		flags |= LKL_O_CLOEXEC;
+	if (fi->flags & O_SYNC)
+		flags |= LKL_O_SYNC;
+	if (fi->flags & O_PATH)
+		flags |= LKL_O_PATH;
+	if (fi->flags & O_TMPFILE)
+		flags |= LKL_O_TMPFILE;
 
 	ret = lkl_sys_open(path, flags, mode);
 	if (ret < 0)
@@ -397,7 +468,8 @@ static int lklfuse_opendir(const char *path, struct fuse_file_info *fi)
  * Introduced in version 2.3
  */
 static int lklfuse_readdir(const char *path, void *buf, fuse_fill_dir_t fill,
-			 off_t off, struct fuse_file_info *fi)
+			 off_t off, struct fuse_file_info *fi,
+			 enum fuse_readdir_flags flags)
 {
 	struct lkl_dir *dir = (struct lkl_dir *)(uintptr_t)fi->fh;
 	struct lkl_linux_dirent64 *de;
@@ -408,7 +480,7 @@ static int lklfuse_readdir(const char *path, void *buf, fuse_fill_dir_t fill,
 		st.st_ino = de->d_ino;
 		st.st_mode = de->d_type << 12;
 
-		if (fill(buf, de->d_name, &st, 0))
+		if (fill(buf, de->d_name, &st, 0, 0))
 			break;
 	}
 
@@ -442,17 +514,21 @@ static int lklfuse_access(const char *path, int mode)
 	return lkl_sys_access(path, mode);
 }
 
-static int lklfuse_utimens(const char *path, const struct timespec tv[2])
+static int lklfuse_utimens(const char *path, const struct timespec tv[2],
+			   struct fuse_file_info *fi)
 {
-	struct lkl_timespec ts[2];
+	int ret;
+	struct __lkl__kernel_timespec ts[2] = {
+		{ .tv_sec = tv[0].tv_sec, .tv_nsec = tv[0].tv_nsec },
+		{ .tv_sec = tv[1].tv_sec, .tv_nsec = tv[1].tv_nsec },
+	};
 
-	ts[0].tv_sec = tv[0].tv_sec;
-	ts[0].tv_nsec = tv[0].tv_nsec;
-	ts[1].tv_sec = tv[0].tv_sec;
-	ts[1].tv_nsec = tv[0].tv_nsec;
+	if (fi)
+		ret = lkl_sys_utimensat(fi->fh, NULL, ts, 0);
+	else
+		ret = lkl_sys_utimensat(-1, path, ts, LKL_AT_SYMLINK_NOFOLLOW);
 
-	return lkl_sys_utimensat(-1, path, (struct __lkl__kernel_timespec *)ts,
-				 LKL_AT_SYMLINK_NOFOLLOW);
+	return ret;
 }
 
 static int lklfuse_fallocate(const char *path, int mode, off_t offset,
@@ -461,10 +537,39 @@ static int lklfuse_fallocate(const char *path, int mode, off_t offset,
 	return lkl_sys_fallocate(fi->fh, mode, offset, len);
 }
 
+static ssize_t lklfuse_copy_file_range(const char *path_in,
+				       struct fuse_file_info *fi_in,
+				       off_t off_in, const char *path_out,
+				       struct fuse_file_info *fi_out,
+				       off_t off_out, size_t len, int flags)
+{
+	lkl_loff_t loff_in = off_in, loff_out = off_out;
+
+	return lkl_sys_copy_file_range(fi_in->fh, &loff_in, fi_out->fh,
+				       &loff_out, len, flags);
+}
+
+static off_t lklfuse_lseek(const char *path, off_t off, int whence,
+			   struct fuse_file_info *fi)
+{
+	return lkl_sys_lseek(fi->fh, off, whence);
+}
+
+static void *lklfuse_init(struct fuse_conn_info *conn, struct fuse_config *cfg)
+{
+	cfg->nullpath_ok = 1;
+	/* disable fuse lookup and attr caches */
+	cfg->entry_timeout = 0;
+	cfg->attr_timeout = 0;
+	cfg->negative_timeout = 0;
+	/* btrfs st_ino values are only unique within a subvolume */
+	cfg->use_ino = strcmp(lklfuse.type, "btrfs") != 0;
+
+	return NULL;
+}
+
 const struct fuse_operations lklfuse_ops = {
-	.flag_nullpath_ok = 1,
-	.flag_nopath = 1,
-	.flag_utime_omit_ok = 1,
+	.init = lklfuse_init,
 
 	.getattr = lklfuse_getattr,
 	.readlink = lklfuse_readlink,
@@ -495,7 +600,6 @@ const struct fuse_operations lklfuse_ops = {
 	.fsyncdir = lklfuse_fsyncdir,
 	.access = lklfuse_access,
 	.create = lklfuse_create,
-	.fgetattr = lklfuse_fgetattr,
 	/* .lock, */
 	.utimens = lklfuse_utimens,
 	/* .bmap, */
@@ -505,23 +609,158 @@ const struct fuse_operations lklfuse_ops = {
 	/* .read_buf, (SG io) */
 	/* .flock, */
 	.fallocate = lklfuse_fallocate,
+	.copy_file_range = lklfuse_copy_file_range,
+	.lseek = lklfuse_lseek,
 };
+
+static int lklfuse_parse_vfs_flags(bool ro, const char *opts, int *flags,
+				   char *remain, size_t remlen)
+{
+	size_t optslen;
+	char tokbuf[4096];
+	char *tb = tokbuf;
+	char *tok;
+	char *saveptr = NULL;
+	/* we could consider using libmount for this mapping */
+	struct flagmap {
+		const char *opt;
+		int flag;
+		bool invert;
+	} map[] = {
+		{ "ro", LKL_MS_RDONLY },
+		{ "nosuid", LKL_MS_NOSUID },
+		{ "nodev", LKL_MS_NODEV },
+		{ "noexec", LKL_MS_NOEXEC },
+		{ "sync", LKL_MS_SYNCHRONOUS },
+		{ "remount", LKL_MS_REMOUNT },
+		{ "dirsync", LKL_MS_DIRSYNC },
+		{ "nosymfollow", LKL_MS_NOSYMFOLLOW },
+		{ "noatime", LKL_MS_NOATIME },
+		{ "nodiratime", LKL_MS_NODIRATIME },
+		{ "bind", LKL_MS_BIND },
+		{ "rbind", LKL_MS_BIND | LKL_MS_REC },
+		{ "move", LKL_MS_MOVE },
+		{ "silent", LKL_MS_SILENT },
+
+		{ "relatime", LKL_MS_RELATIME },
+		{ "iversion", LKL_MS_I_VERSION },
+		{ "strictatime", LKL_MS_STRICTATIME },
+		{ "lazytime", LKL_MS_LAZYTIME },
+
+		/* opts below aren't passed to external mount.type helpers */
+		{ "unbindable", LKL_MS_UNBINDABLE },
+		{ "runbindable", LKL_MS_UNBINDABLE | LKL_MS_REC },
+		{ "private", LKL_MS_PRIVATE },
+		{ "rprivate", LKL_MS_PRIVATE | LKL_MS_REC },
+		{ "slave", LKL_MS_SLAVE },
+		{ "rslave", LKL_MS_SLAVE | LKL_MS_REC },
+		{ "shared", LKL_MS_SHARED },
+		{ "rshared", LKL_MS_SHARED | LKL_MS_REC },
+
+		/* opts below invert flags */
+		{ "rw", LKL_MS_RDONLY, true },
+		{ "suid", LKL_MS_NOSUID, true },
+		{ "dev", LKL_MS_NODEV, true },
+		{ "exec", LKL_MS_NOEXEC, true },
+		{ "async", LKL_MS_SYNCHRONOUS, true },
+		{ "symfollow", LKL_MS_NOSYMFOLLOW, true },
+		{ "atime", LKL_MS_NOATIME, true },
+		{ "diratime", LKL_MS_NODIRATIME, true },
+		{ "loud", LKL_MS_SILENT, true },
+		{ "norelatime", LKL_MS_RELATIME, true },
+		{ "noiversion", LKL_MS_I_VERSION, true },
+		{ "nostrictatime", LKL_MS_STRICTATIME, true },
+		{ "nolazytime", LKL_MS_LAZYTIME, true },
+	};
+	*flags = ro ? LKL_MS_RDONLY : 0;
+
+	optslen = opts ? strlen(opts) : 0;
+	/* need enough space in @remain to at most pass through all options */
+	if (optslen >= remlen || optslen >= sizeof(tokbuf))
+		return -EINVAL;
+
+	*remain = '\0';
+	if (optslen == 0)
+		return 0;
+
+	strncpy(tokbuf, opts, sizeof(tokbuf));
+	/*
+	 * '\,' and '\=' escapes for mount options provided via -o opts=... are
+	 * removed by libfuse, so we just need to map and remove any VFS flags.
+	 */
+	while ((tok = strtok_r(tb, ",", &saveptr)) != NULL) {
+		size_t i;
+
+		tb = NULL;
+		for (i = 0; i < ARRAY_SIZE(map); i++) {
+			if (strcmp(tok, map[i].opt))
+				continue;
+			if (map[i].invert)
+				*flags &= ~map[i].flag;
+			else
+				*flags |= map[i].flag;
+			break;
+		}
+		/* opts mapped to a flag shouldn't be retained */
+		if (i < ARRAY_SIZE(map))
+			continue;
+
+		if (*remain != '\0')
+			strcat(remain, ",");
+		strcat(remain, tok);
+	}
+
+	return 0;
+}
 
 static int start_lkl(void)
 {
 	long ret;
-	char mpoint[32], cmdline[16];
+	char mpoint[32];
+	struct timespec walltime;
+	struct __lkl__kernel_timespec ts;
+	int mount_flags = 0;
+	char remaining_mopts[4096] = { 0 };
 
-	snprintf(cmdline, sizeof(cmdline), "mem=%dM", lklfuse.mb);
-	ret = lkl_start_kernel(&lkl_host_ops, cmdline);
+	ret = lklfuse_parse_vfs_flags(lklfuse.ro, lklfuse.opts, &mount_flags,
+			remaining_mopts, sizeof(remaining_mopts));
+	if (ret < 0) {
+		fprintf(stderr, "failed to parse mount flags: %s\n",
+			lklfuse.opts);
+		goto out;
+	}
+
+	ret = lkl_start_kernel("mem=%dM", lklfuse.mb);
 	if (ret) {
 		fprintf(stderr, "can't start kernel: %s\n", lkl_strerror(ret));
 		goto out;
 	}
 
+	/* forward host walltime to lkl */
+	ret = clock_gettime(CLOCK_REALTIME, &walltime);
+	if (ret < 0)
+		goto out_halt;
+
+	ts = (struct __lkl__kernel_timespec){ .tv_sec = walltime.tv_sec,
+					      .tv_nsec = walltime.tv_nsec };
+	ret = lkl_sys_clock_settime(LKL_CLOCK_REALTIME, &ts);
+	if (ret < 0) {
+		fprintf(stderr, "lkl_sys_clock_settime() failed: %s\n",
+			lkl_strerror(ret));
+		goto out_halt;
+	}
+
 	ret = lkl_mount_dev(lklfuse.disk_id, lklfuse.part, lklfuse.type,
-			    lklfuse.ro ? LKL_MS_RDONLY : 0, lklfuse.opts,
+			    mount_flags, remaining_mopts,
 			    mpoint, sizeof(mpoint));
+	if (ret == -LKL_EACCES && !(mount_flags & LKL_MS_RDONLY)) {
+		ret = lkl_mount_dev(lklfuse.disk_id, lklfuse.part, lklfuse.type,
+				    mount_flags | LKL_MS_RDONLY,
+				    remaining_mopts, mpoint, sizeof(mpoint));
+		if (!ret)
+			fprintf(stderr,
+				"device write-protected, mounted read-only\n");
+	}
 
 	if (ret) {
 		fprintf(stderr, "can't mount disk: %s\n", lkl_strerror(ret));
@@ -564,11 +803,10 @@ static void stop_lkl(void)
 int main(int argc, char **argv)
 {
 	struct fuse_args args = FUSE_ARGS_INIT(argc, argv);
-	struct fuse_chan *ch;
+	struct fuse_cmdline_opts cli_opts;
 	struct fuse *fuse;
 	struct stat st;
-	char *mnt;
-	int fg, mt, ret;
+	int ret, lockfd = -1;
 
 	if (fuse_opt_parse(&args, &lklfuse, lklfuse_opts, lklfuse_opt_proc))
 		return 1;
@@ -578,12 +816,29 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	if (fuse_parse_cmdline(&args, &mnt, &mt, &fg))
+	if (lklfuse.lock) {
+		lockfd = open(lklfuse.lock, O_RDWR | O_CREAT, 0644);
+		if (lockfd < 0) {
+			fprintf(stderr, "failed to open %s: %s\n",
+				lklfuse.lock, strerror(errno));
+			return 1;
+		}
+
+		ret = flock(lockfd, LOCK_EX | LOCK_NB);
+		if (ret < 0) {
+			fprintf(stderr, "unable to exclusively lock %s: %s\n",
+				lklfuse.lock, strerror(errno));
+			return 2;
+		}
+		/* lock dropped when lockfd is closed on program exit */
+	}
+
+	if (fuse_parse_cmdline(&args, &cli_opts))
 		return 1;
 
-	ret = stat(mnt, &st);
+	ret = stat(cli_opts.mountpoint, &st);
 	if (ret) {
-		perror(mnt);
+		perror(cli_opts.mountpoint);
 		goto out_free;
 	}
 
@@ -595,63 +850,70 @@ int main(int argc, char **argv)
 
 	lklfuse.disk.fd = ret;
 
+	ret = lkl_init(&lkl_host_ops);
+	if (ret < 0) {
+		fprintf(stderr, "lkl init failed: %s\n", lkl_strerror(ret));
+		goto out_close_disk;
+	}
+
 	ret = lkl_disk_add(&lklfuse.disk);
 	if (ret < 0) {
 		fprintf(stderr, "can't add disk: %s\n", lkl_strerror(ret));
-		goto out_close_disk;
+		goto out_lkl_cleanup;
 	}
 
 	lklfuse.disk_id = ret;
 
-	ch = fuse_mount(mnt, &args);
-	if (!ch) {
+	fuse = fuse_new(&args, &lklfuse_ops, sizeof(lklfuse_ops), NULL);
+	if (!fuse) {
 		ret = -1;
 		goto out_close_disk;
 	}
 
-	fuse = fuse_new(ch, &args, &lklfuse_ops, sizeof(lklfuse_ops), NULL);
-	if (!fuse) {
-		ret = -1;
-		goto out_fuse_unmount;
-	}
+	ret = fuse_set_signal_handlers(fuse_get_session(fuse));
+	if (ret < 0)
+		goto out_fuse_destroy;
+
+	ret = fuse_mount(fuse, cli_opts.mountpoint);
+	if (ret < 0)
+		goto out_remove_signals;
 
 	fuse_opt_free_args(&args);
 
-	if (fuse_daemonize(fg) ||
-	    fuse_set_signal_handlers(fuse_get_session(fuse))) {
-		ret = -1;
-		goto out_fuse_destroy;
-	}
+	ret = fuse_daemonize(cli_opts.foreground);
+	if (ret < 0)
+		goto out_fuse_unmount;
 
 	ret = start_lkl();
 	if (ret) {
 		ret = -1;
-		goto out_remove_signals;
+		goto out_fuse_unmount;
 	}
 
-	if (mt)
+	if (!cli_opts.singlethread)
 		fprintf(stderr, "warning: multithreaded mode not supported\n");
 
 	ret = fuse_loop(fuse);
 
 	stop_lkl();
 
+out_fuse_unmount:
+	fuse_unmount(fuse);
+
 out_remove_signals:
 	fuse_remove_signal_handlers(fuse_get_session(fuse));
 
-out_fuse_unmount:
-	if (ch)
-		fuse_unmount(mnt, ch);
-
 out_fuse_destroy:
-	if (fuse)
-		fuse_destroy(fuse);
+	fuse_destroy(fuse);
+
+out_lkl_cleanup:
+	lkl_cleanup();
 
 out_close_disk:
 	close(lklfuse.disk.fd);
 
 out_free:
-	free(mnt);
+	free(cli_opts.mountpoint);
 
 	return ret < 0 ? 1 : 0;
 }

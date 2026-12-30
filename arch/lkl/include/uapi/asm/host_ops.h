@@ -11,6 +11,11 @@ struct lkl_jmp_buf {
 };
 struct lkl_pci_dev;
 
+enum lkl_pci_irq_type {
+	LKL_PCI_IRQ_MSI = 1,
+	LKL_PCI_IRQ_MSIX = 2,
+};
+
 /**
  * lkl_dev_pci_ops - PCI host operations
  *
@@ -20,6 +25,10 @@ struct lkl_pci_dev;
  * @add - add a new PCI device; returns a handler or NULL if fails
  * @remove - release resources
  * @init_irq - allocate resources for interrupts
+ * @msi_init - allocate resources for MSI/MSI-X interrupts. @irqs contains
+ *             one LKL IRQ per hardware vector, with non-positive entries left
+ *             unassigned.
+ * @msi_teardown - release MSI/MSI-X interrupt resources
  * @read - read the PCI Configuration Space
  * @write - write the PCI Configuration Space
  * @resource_alloc - map BARx and return the mapped address. x is resource_index
@@ -33,6 +42,9 @@ struct lkl_dev_pci_ops {
 				   unsigned long ram_size);
 	void (*remove)(struct lkl_pci_dev *dev);
 	int (*irq_init)(struct lkl_pci_dev *dev, int irq);
+	int (*msi_init)(struct lkl_pci_dev *dev, int type, int nvec,
+			int *irqs);
+	void (*msi_teardown)(struct lkl_pci_dev *dev, int type);
 	int (*read)(struct lkl_pci_dev *dev, int where, int size, void *val);
 	int (*write)(struct lkl_pci_dev *dev, int where, int size, void *val);
 	void *(*resource_alloc)(struct lkl_pci_dev *dev,
@@ -42,6 +54,13 @@ struct lkl_dev_pci_ops {
 				       unsigned long size);
 	void (*unmap_page)(struct lkl_pci_dev *dev,
 			   unsigned long long dma_handle, unsigned long size);
+};
+
+enum lkl_prot {
+	LKL_PROT_NONE = 0,
+	LKL_PROT_READ = 1,
+	LKL_PROT_WRITE = 2,
+	LKL_PROT_EXEC = 4,
 };
 
 /**
@@ -71,11 +90,11 @@ struct lkl_dev_pci_ops {
  *
  * @thread_create - create a new thread and run f(arg) in its context; returns a
  * thread handle or 0 if the thread could not be created
- * @thread_detach - on POSIX systems, free up resources held by
- * pthreads. Noop on Win32.
+ * @thread_detach - release resources for the calling thread without joining it.
  * @thread_exit - terminates the current thread
  * @thread_join - wait for the given thread to terminate. Returns 0
  * for success, -1 otherwise
+ * @thread_stack - get the thread stack base and size of the current thread
  *
  * @tls_alloc - allocate a thread local storage key; returns 0 if successful; if
  * destructor is not NULL it will be called when a thread terminates with its
@@ -91,21 +110,16 @@ struct lkl_dev_pci_ops {
  * @page_alloc - allocate page aligned memory
  * @page_free - free memory allocated by page_alloc
  *
- * @timer_create - allocate a host timer that runs fn(arg) when the timer
+ * @timer_create - allocate a host timer that runs fn() when the timer
  * fires.
  * @timer_free - disarms and free the timer
  * @timer_set_oneshot - arm the timer to fire once, after delta ns.
- * @timer_set_periodic - arm the timer to fire periodically, with a period of
- * delta ns.
  *
  * @ioremap - searches for an I/O memory region identified by addr and size and
  * returns a pointer to the start of the address range that can be used by
  * iomem_access
  * @iomem_acess - reads or writes to and I/O memory region; addr must be in the
  * range returned by ioremap
- *
- * @gettid - returns the host thread id of the caller, which need not
- * be the same as the handle returned by thread_create
  *
  * @jmp_buf_set - runs the give function and setups a jump back point by saving
  * the context in the jump buffer; jmp_buf_longjmp can be called from the give
@@ -119,6 +133,16 @@ struct lkl_dev_pci_ops {
  * @jmp_buf_longjmp - perform a jump back to the saved jump buffer
  *
  * @memcpy - copy memory
+ * @memset - set memory
+ *
+ * @mmap - map anonymous memory at the given address with the given size and
+ * protection
+ * @munmap - unmap previously mapped memory
+ *
+ * @shmem_init - initialize host shared memory for MMU physical memory
+ * @shmem_mmap - map host shared memory into address space
+ * @shmem_cleanup - cleanup host shared memory resources
+ *
  * @pci_ops - pointer to PCI host operations
  */
 struct lkl_host_operations {
@@ -143,6 +167,7 @@ struct lkl_host_operations {
 	int (*thread_join)(lkl_thread_t tid);
 	lkl_thread_t (*thread_self)(void);
 	int (*thread_equal)(lkl_thread_t a, lkl_thread_t b);
+	void *(*thread_stack)(unsigned long *size);
 
 	struct lkl_tls_key *(*tls_alloc)(void (*destructor)(void *));
 	void (*tls_free)(struct lkl_tls_key *key);
@@ -156,7 +181,7 @@ struct lkl_host_operations {
 
 	unsigned long long (*time)(void);
 
-	void* (*timer_alloc)(void (*fn)(void *), void *arg);
+	void* (*timer_alloc)(void (*fn)(void));
 	int (*timer_set_oneshot)(void *timer, unsigned long delta);
 	void (*timer_free)(void *timer);
 
@@ -164,33 +189,55 @@ struct lkl_host_operations {
 	int (*iomem_access)(const volatile void *addr, void *val, int size,
 			    int write);
 
-	long (*gettid)(void);
-
 	void (*jmp_buf_set)(struct lkl_jmp_buf *jmpb, void (*f)(void));
 	void (*jmp_buf_longjmp)(struct lkl_jmp_buf *jmpb, int val);
 
 	void* (*memcpy)(void *dest, const void *src, unsigned long count);
+	void* (*memset)(void *s, int c, unsigned long count);
+	void* (*memmove)(void *dest, const void *src, unsigned long count);
+
+	void* (*mmap)(void *addr, unsigned long size, enum lkl_prot prot);
+	int (*munmap)(void *addr, unsigned long size);
+
+	void (*shmem_init)(unsigned long size);
+	void *(*shmem_mmap)(void *addr, unsigned long pg_off, unsigned long size,
+				enum lkl_prot prot);
+	void (*shmem_cleanup)(void);
+
 	struct lkl_dev_pci_ops *pci_ops;
 };
 
 /**
- * lkl_start_kernel - registers the host operations and starts the kernel
+ * lkl_init - initializes LKL
  *
- * The function returns only after the kernel is shutdown with lkl_sys_halt.
+ * This function needs to be called this before any other LKL function.
  *
  * @lkl_ops - pointer to host operations
+ */
+int lkl_init(struct lkl_host_operations *lkl_ops);
+
+/**
+ * lkl_start_kernel - starts the kernel
+ *
  * @cmd_line - format for command line string that is going to be used to
  * generate the Linux kernel command line
  */
-int lkl_start_kernel(struct lkl_host_operations *lkl_ops,
-		    const char *cmd_line, ...);
+int lkl_start_kernel(const char *cmd_line, ...);
+
+/**
+ * lkl_cleanup - cleanup LKL
+ *
+ * To be called after lkl_sys_shutdown. Once this function is called no more LKL
+ * calls can be made unless @lkl_init is called again.
+ */
+void lkl_cleanup(void);
 
 /**
  * lkl_is_running - returns 1 if the kernel is currently running
  */
 int lkl_is_running(void);
 
-int lkl_printf(const char *, ...);
-void lkl_bug(const char *, ...);
+int lkl_printf(const char *fmt, ...);
+void lkl_bug(const char *fmt, ...);
 
 #endif

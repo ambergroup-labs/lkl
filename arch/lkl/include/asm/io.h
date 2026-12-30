@@ -98,7 +98,24 @@ static inline void __iomem *ioremap(phys_addr_t offset, size_t size)
 	return (void __iomem *)lkl_ops->ioremap(offset, size);
 }
 
+#ifdef CONFIG_MMU
+static inline void __iounmap(void __iomem *addr)
+{
+	// No-op according to ioremap implementation.
+}
+#define iounmap __iounmap
+#endif
+
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wnull-pointer-arithmetic"
+#endif
+
 #include <asm-generic/io.h>
+
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
 
 #endif /* _ASM_LKL_IO_H */
 

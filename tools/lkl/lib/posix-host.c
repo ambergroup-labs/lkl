@@ -1,9 +1,14 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#define _GNU_SOURCE
+#define _DEFAULT_SOURCE /* glibc preadv/pwritev */
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <sys/time.h>
 #include <time.h>
 #include <signal.h>
 #include <assert.h>
+#include <fcntl.h>
 #include <unistd.h>
 #include <errno.h>
 #include <string.h>
@@ -15,6 +20,10 @@
 #include <sys/syscall.h>
 #include <sys/mman.h>
 #include <poll.h>
+#include <limits.h>
+#ifdef __FreeBSD__
+#include <pthread_np.h>
+#endif
 #include <lkl_host.h>
 #include "iomem.h"
 #include "jmp_buf.h"
@@ -184,10 +193,36 @@ static void mutex_free(struct lkl_mutex *_mutex)
 	free(_mutex);
 }
 
+struct lkl_thread_wrapper_arg {
+	void (*fn)(void *arg);
+	void *arg;
+};
+
+void *lkl_thread_wrapper(void *arg)
+{
+	struct lkl_thread_wrapper_arg *lt = arg;
+	void (*fn)(void *) = lt->fn;
+	void *fn_arg = lt->arg;
+
+	free(lt);
+
+	fn(fn_arg);
+	return NULL;
+}
+
 static lkl_thread_t thread_create(void (*fn)(void *), void *arg)
 {
 	pthread_t thread;
-	if (WARN_PTHREAD(pthread_create(&thread, NULL, (void* (*)(void *))fn, arg)))
+	struct lkl_thread_wrapper_arg *wrapper_arg;
+
+	wrapper_arg = malloc(sizeof(*wrapper_arg));
+	if (!wrapper_arg)
+		return 0;
+	wrapper_arg->fn = fn;
+	wrapper_arg->arg = arg;
+
+	if (WARN_PTHREAD(pthread_create(&thread, NULL, lkl_thread_wrapper,
+					wrapper_arg)))
 		return 0;
 	else
 		return (lkl_thread_t) thread;
@@ -221,7 +256,31 @@ static int thread_equal(lkl_thread_t a, lkl_thread_t b)
 	return pthread_equal((pthread_t)a, (pthread_t)b);
 }
 
-static struct lkl_tls_key *tls_alloc(void (*destructor)(void *))
+#ifdef	__FreeBSD__
+#define pthread_getattr_np pthread_attr_get_np
+#endif
+
+void *thread_stack(lkl_ulong_t *size)
+{
+	pthread_attr_t thread_attr;
+	size_t stack_size;
+	void *thread_stack;
+
+	if (pthread_getattr_np(pthread_self(), &thread_attr))
+		return NULL;
+
+	if (pthread_attr_getstack(&thread_attr, &thread_stack, &stack_size))
+		thread_stack = NULL;
+
+	pthread_attr_destroy(&thread_attr);
+
+	if (size && thread_stack)
+		*size = stack_size;
+
+	return thread_stack;
+}
+
+static struct lkl_tls_key *tsd_alloc(void (*destructor)(void *))
 {
 	struct lkl_tls_key *ret = malloc(sizeof(struct lkl_tls_key));
 
@@ -232,22 +291,104 @@ static struct lkl_tls_key *tls_alloc(void (*destructor)(void *))
 	return ret;
 }
 
-static void tls_free(struct lkl_tls_key *key)
+static void tsd_free(struct lkl_tls_key *key)
 {
 	WARN_PTHREAD(pthread_key_delete(key->key));
 	free(key);
 }
 
-static int tls_set(struct lkl_tls_key *key, void *data)
+static int tsd_set(struct lkl_tls_key *key, void *data)
 {
 	if (WARN_PTHREAD(pthread_setspecific(key->key, data)))
 		return -1;
 	return 0;
 }
 
-static void *tls_get(struct lkl_tls_key *key)
+static void *tsd_get(struct lkl_tls_key *key)
 {
 	return pthread_getspecific(key->key);
+}
+
+/**
+ * when LKL is loaded via dl*m*open(3), the pthread_getspecific()
+ * doesn't work correctly, as a global symbol, __pthread_keys, is
+ * duplicated across multiple namespaces and conflicts the same keys
+ * in multiple users of TSD in a single process, which makes our case
+ * impossible to work (e.g., host_task from each thread).
+ *
+ * To work around this issue, we use TLS, using __thread which doesn't
+ * require any conflict global symbols.  but the default __thread uses
+ * __tls_get_addr() of glibc function, calling futex, and making a
+ * dead-lock in our thread.  So explicitly initialize with
+ * initial-exec is needed.
+ *
+ * We'll still use the previous *TSD* (thread specific data)
+ * implementation based on pthread_key_create, as the most of the
+ * cases, don't hit this situation, as dlmopen is not a common
+ * practice and a few implementation (i.e., like glibc) has this
+ * function.
+ *
+ */
+#define LKL_MAX_TLS_KEYS           (PTHREAD_KEYS_MAX/8) /* 1024/8 = 128 */
+struct __lkl_tls_keys {
+	int used;
+	void *data;
+};
+static __thread struct __lkl_tls_keys __tls_keys[LKL_MAX_TLS_KEYS];
+
+static struct lkl_tls_key *tls_alloc(void (*destructor)(void *))
+{
+	int idx;
+	struct lkl_tls_key *ret = malloc(sizeof(struct lkl_tls_key));
+
+	for (idx = 0; idx < LKL_MAX_TLS_KEYS; idx++) {
+		/* data = NULL means the key unused */
+		if (__tls_keys[idx].used == 0) {
+			ret->key = (pthread_key_t)idx;
+			__tls_keys[idx].used = 1;
+			return ret;
+		}
+	}
+
+	/* if there are no unused keys, return NULL */
+	free(ret);
+	return NULL;
+}
+
+static void tls_free(struct lkl_tls_key *key)
+{
+	int idx = (int)key->key;
+
+	if (idx < 0 || idx >= LKL_MAX_TLS_KEYS) {
+		lkl_printf("%s; key not found\n", __func__);
+		return;
+	}
+	__tls_keys[idx].used = 0;
+	free(key);
+}
+
+static int tls_set(struct lkl_tls_key *key, void *data)
+{
+	int idx = (int)key->key;
+
+	if (idx < 0 || idx >= LKL_MAX_TLS_KEYS) {
+		lkl_printf("%s; key not found\n", __func__);
+		return -1;
+	}
+	__tls_keys[idx].data = data;
+	return 0;
+}
+
+static void *tls_get(struct lkl_tls_key *key)
+{
+	int idx = (int)key->key;
+
+	if (idx < 0 || idx >= LKL_MAX_TLS_KEYS) {
+		lkl_printf("%s; key not found\n", __func__);
+		return NULL;
+	}
+
+	return __tls_keys[idx].data;
 }
 
 static unsigned long long time_ns(void)
@@ -259,16 +400,23 @@ static unsigned long long time_ns(void)
 	return 1e9*ts.tv_sec + ts.tv_nsec;
 }
 
-static void *timer_alloc(void (*fn)(void *), void *arg)
+static void lkl_timer_callback(union sigval sv)
+{
+	void (*fn)(void) = sv.sival_ptr;
+
+	fn();
+}
+
+static void *timer_alloc(void (*fn)(void))
 {
 	int err;
 	timer_t timer;
 	struct sigevent se =  {
 		.sigev_notify = SIGEV_THREAD,
 		.sigev_value = {
-			.sival_ptr = arg,
+			.sival_ptr = fn,
 		},
-		.sigev_notify_function = (void (*)(union sigval))fn,
+		.sigev_notify_function = lkl_timer_callback,
 	};
 
 	err = timer_create(CLOCK_REALTIME, &se, &timer);
@@ -278,7 +426,7 @@ static void *timer_alloc(void (*fn)(void *), void *arg)
 	return (void *)(long)timer;
 }
 
-static int timer_set_oneshot(void *_timer, unsigned long ns)
+static int timer_set_oneshot(void *_timer, lkl_ulong_t ns)
 {
 	timer_t timer = (timer_t)(long)_timer;
 	struct itimerspec ts = {
@@ -303,16 +451,7 @@ static void panic(void)
 	assert(0);
 }
 
-static long _gettid(void)
-{
-#ifdef	__FreeBSD__
-	return (long)pthread_self();
-#else
-	return syscall(SYS_gettid);
-#endif
-}
-
-static void *page_alloc(unsigned long size)
+static void *page_alloc(lkl_ulong_t size)
 {
 	void *addr;
 
@@ -325,14 +464,121 @@ static void *page_alloc(unsigned long size)
 	return addr;
 }
 
-static void page_free(void *addr, unsigned long size)
+static void page_free(void *addr, lkl_ulong_t size)
 {
 	munmap((void *)addr, size);
+}
+
+static inline int get_prot(enum lkl_prot lkl_prot)
+{
+	int prot = PROT_NONE;
+
+	if (lkl_prot & LKL_PROT_READ)
+		prot |= PROT_READ;
+	if (lkl_prot & LKL_PROT_WRITE)
+		prot |= PROT_WRITE;
+	if (lkl_prot & LKL_PROT_EXEC)
+		prot |= PROT_EXEC;
+
+	return prot;
+}
+
+
+#if defined(__FreeBSD__)
+#define MAP_FIXED_NOREPLACE (MAP_FIXED | MAP_EXCL)
+#ifndef MAP_NORESERVE
+#define MAP_NORESERVE 0
+#endif
+#elif defined(__linux__)
+#ifndef MAP_FIXED_NOREPLACE
+#define MAP_FIXED_NOREPLACE 0
+#endif
+#endif
+
+static void *lkl_mmap(void *addr, lkl_ulong_t size, enum lkl_prot prot)
+{
+	void *ret;
+	int fl = MAP_ANON | MAP_PRIVATE | MAP_FIXED_NOREPLACE | MAP_NORESERVE;
+
+	ret = mmap(addr, size, get_prot(prot), fl, -1, 0);
+	if (ret != addr) {
+		if (ret != NULL)
+			munmap(addr, size);
+		return NULL;
+	}
+
+	return ret;
+}
+
+static int lkl_munmap(void *addr, lkl_ulong_t size)
+{
+	return munmap(addr, size);
 }
 
 #ifdef LKL_HOST_CONFIG_VFIO_PCI
 extern struct lkl_dev_pci_ops vfio_pci_ops;
 #endif
+
+#ifdef LKL_HOST_CONFIG_MMU
+static int shared_mem_fd = -1;
+static lkl_ulong_t shared_mem_size;
+
+static void shmem_init(lkl_ulong_t size)
+{
+	int rwx = 00700;
+	int __attribute__((unused)) ret;
+	char lkl_shmem_id[NAME_MAX];
+
+	snprintf(lkl_shmem_id, sizeof(lkl_shmem_id), "/lkl_phys_mem_%d", getpid());
+	shared_mem_fd = shm_open(lkl_shmem_id, O_RDWR | O_CREAT, rwx);
+	assert(shared_mem_fd >= 0);
+	ret = shm_unlink(lkl_shmem_id);
+	assert(ret == 0);
+	shared_mem_size = size;
+	ret = ftruncate(shared_mem_fd, shared_mem_size);
+	assert(ret == 0);
+}
+
+static void *lkl_shmem_mmap(void *addr, lkl_ulong_t pg_off,
+		lkl_ulong_t size, enum lkl_prot mem_prot_flags)
+{
+	int prot = get_prot(mem_prot_flags);
+	int flags = MAP_SHARED | MAP_FIXED_NOREPLACE;
+	void *ret = mmap(addr, size, prot, flags, shared_mem_fd, pg_off);
+
+	if (ret == MAP_FAILED)
+		return NULL;
+	return ret;
+}
+
+static void shmem_cleanup(void)
+{
+	if (shared_mem_fd >= 0) {
+		close(shared_mem_fd);
+		shared_mem_fd = -1;
+	}
+}
+#endif // LKL_HOST_CONFIG_MMU
+
+static void *posix_malloc(lkl_ulong_t size)
+{
+	return malloc((size_t)size);
+}
+
+static void *posix_memcpy(void *dest, const void *src, lkl_ulong_t n)
+{
+	return memcpy(dest, src, (size_t)n);
+}
+
+static void *posix_memset(void *s, int c, lkl_ulong_t n)
+{
+	return memset(s, c, (size_t)n);
+}
+
+static void *posix_memmove(void *dest, const void *src, lkl_ulong_t n)
+{
+	return memmove(dest, src, (size_t)n);
+}
 
 struct lkl_host_operations lkl_host_ops = {
 	.panic = panic,
@@ -342,6 +588,7 @@ struct lkl_host_operations lkl_host_ops = {
 	.thread_join = thread_join,
 	.thread_self = thread_self,
 	.thread_equal = thread_equal,
+	.thread_stack = thread_stack,
 	.sem_alloc = sem_alloc,
 	.sem_free = sem_free,
 	.sem_up = sem_up,
@@ -350,30 +597,46 @@ struct lkl_host_operations lkl_host_ops = {
 	.mutex_free = mutex_free,
 	.mutex_lock = mutex_lock,
 	.mutex_unlock = mutex_unlock,
-	.tls_alloc = tls_alloc,
-	.tls_free = tls_free,
-	.tls_set = tls_set,
-	.tls_get = tls_get,
+	.tls_alloc = tsd_alloc,
+	.tls_free = tsd_free,
+	.tls_set = tsd_set,
+	.tls_get = tsd_get,
 	.time = time_ns,
 	.timer_alloc = timer_alloc,
 	.timer_set_oneshot = timer_set_oneshot,
 	.timer_free = timer_free,
 	.print = print,
-	.mem_alloc = malloc,
+	.mem_alloc = posix_malloc,
 	.mem_free = free,
 	.page_alloc = page_alloc,
 	.page_free = page_free,
 	.ioremap = lkl_ioremap,
 	.iomem_access = lkl_iomem_access,
 	.virtio_devices = lkl_virtio_devs,
-	.gettid = _gettid,
 	.jmp_buf_set = jmp_buf_set,
 	.jmp_buf_longjmp = jmp_buf_longjmp,
-	.memcpy = memcpy,
+	.memcpy = posix_memcpy,
+	.memset = posix_memset,
+	.memmove = posix_memmove,
+	.mmap = lkl_mmap,
+	.munmap = lkl_munmap,
+#ifdef LKL_HOST_CONFIG_MMU
+	.shmem_init = shmem_init,
+	.shmem_mmap = lkl_shmem_mmap,
+	.shmem_cleanup = shmem_cleanup,
+#endif
 #ifdef LKL_HOST_CONFIG_VFIO_PCI
 	.pci_ops = &vfio_pci_ops,
 #endif
 };
+
+void lkl_change_tls_mode(void)
+{
+	lkl_host_ops.tls_alloc = tls_alloc;
+	lkl_host_ops.tls_free = tls_free;
+	lkl_host_ops.tls_set = tls_set;
+	lkl_host_ops.tls_get = tls_get;
+}
 
 static int fd_get_capacity(struct lkl_disk disk, unsigned long long *res)
 {
@@ -387,48 +650,71 @@ static int fd_get_capacity(struct lkl_disk disk, unsigned long long *res)
 	return 0;
 }
 
-static int do_rw(ssize_t (*fn)(), struct lkl_disk disk, struct lkl_blk_req *req)
+static int do_rw(ssize_t (*fn)(int, void *, size_t, off_t),
+		 int fd, struct lkl_blk_req *req)
 {
 	off_t off = req->sector * 512;
-	void *addr;
-	int len;
 	int i;
-	int ret = 0;
 
 	for (i = 0; i < req->count; i++) {
-
-		addr = req->buf[i].iov_base;
-		len = req->buf[i].iov_len;
+		void *addr = req->buf[i].iov_base;
+		size_t len = req->buf[i].iov_len;
 
 		do {
-			ret = fn(disk.fd, addr, len, off);
+			ssize_t got = fn(fd, addr, len, off);
 
-			if (ret <= 0) {
-				ret = -1;
-				goto out;
-			}
+			if (got <= 0)
+				return -1;
 
-			addr += ret;
-			len -= ret;
-			off += ret;
-
+			addr += got;
+			len -= got;
+			off += got;
 		} while (len);
 	}
 
-out:
-	return ret;
+	return 0;
+}
+
+static inline ssize_t pwrite_fn(int fd, void *buf, size_t len, off_t off)
+{
+	return pwrite(fd, (const void *)buf, len, off);
+}
+
+static ssize_t sum_iovlen(struct iovec iovs[], int count)
+{
+	int i;
+	ssize_t sum = 0;
+
+	for (i = 0; i < count; i++)
+		sum += iovs[i].iov_len;
+
+	return sum;
 }
 
 static int blk_request(struct lkl_disk disk, struct lkl_blk_req *req)
 {
 	int err = 0;
+	ssize_t len;
 
 	switch (req->type) {
 	case LKL_DEV_BLK_TYPE_READ:
-		err = do_rw(pread, disk, req);
+		len = preadv(disk.fd, req->buf, req->count, req->sector * 512);
+		if (len < 0) {
+			err = -1;
+			break;
+		}
+		/* redo entire request on short I/O */
+		if (len != sum_iovlen(req->buf, req->count))
+			err = do_rw(pread, disk.fd, req);
 		break;
 	case LKL_DEV_BLK_TYPE_WRITE:
-		err = do_rw(pwrite, disk, req);
+		len = pwritev(disk.fd, req->buf, req->count, req->sector * 512);
+		if (len < 0) {
+			err = -1;
+			break;
+		}
+		if (len != sum_iovlen(req->buf, req->count))
+			err = do_rw(pwrite_fn, disk.fd, req);
 		break;
 	case LKL_DEV_BLK_TYPE_FLUSH:
 	case LKL_DEV_BLK_TYPE_FLUSH_OUT:

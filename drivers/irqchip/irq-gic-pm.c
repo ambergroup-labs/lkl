@@ -4,7 +4,7 @@
  */
 #include <linux/module.h>
 #include <linux/clk.h>
-#include <linux/of_device.h>
+#include <linux/of.h>
 #include <linux/of_irq.h>
 #include <linux/irqchip/arm-gic.h>
 #include <linux/platform_device.h>
@@ -75,7 +75,7 @@ static int gic_probe(struct platform_device *pdev)
 		return -ENODEV;
 	}
 
-	chip_pm = devm_kzalloc(dev, sizeof(*chip_pm), GFP_KERNEL);
+	chip_pm = devm_kzalloc_obj(dev, *chip_pm);
 	if (!chip_pm)
 		return -ENOMEM;
 
@@ -85,8 +85,7 @@ static int gic_probe(struct platform_device *pdev)
 		return -EINVAL;
 	}
 
-	chip_pm->clks = devm_kcalloc(dev, data->num_clocks,
-				     sizeof(*chip_pm->clks), GFP_KERNEL);
+	chip_pm->clks = devm_kzalloc_objs(dev, *chip_pm->clks, data->num_clocks);
 	if (!chip_pm->clks)
 		return -ENOMEM;
 
@@ -102,7 +101,7 @@ static int gic_probe(struct platform_device *pdev)
 
 	pm_runtime_enable(dev);
 
-	ret = pm_runtime_get_sync(dev);
+	ret = pm_runtime_resume_and_get(dev);
 	if (ret < 0)
 		goto rpm_disable;
 

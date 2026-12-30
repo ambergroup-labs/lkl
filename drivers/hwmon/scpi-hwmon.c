@@ -8,7 +8,7 @@
 
 #include <linux/hwmon.h>
 #include <linux/module.h>
-#include <linux/of_device.h>
+#include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/scpi_protocol.h>
 #include <linux/slab.h>
@@ -62,9 +62,9 @@ static void scpi_scale_reading(u64 *value, struct sensor_data *sensor)
 	}
 }
 
-static int scpi_read_temp(void *dev, int *temp)
+static int scpi_read_temp(struct thermal_zone_device *tz, int *temp)
 {
-	struct scpi_thermal_zone *zone = dev;
+	struct scpi_thermal_zone *zone = thermal_zone_device_priv(tz);
 	struct scpi_sensors *scpi_sensors = zone->scpi_sensors;
 	struct scpi_ops *scpi_ops = scpi_sensors->scpi_ops;
 	struct sensor_data *sensor = &scpi_sensors->data[zone->sensor_id];
@@ -121,7 +121,7 @@ scpi_show_label(struct device *dev, struct device_attribute *attr, char *buf)
 	return sprintf(buf, "%s\n", sensor->info.name);
 }
 
-static const struct thermal_zone_of_device_ops scpi_sensor_ops = {
+static const struct thermal_zone_device_ops scpi_sensor_ops = {
 	.get_temp = scpi_read_temp,
 };
 
@@ -154,17 +154,17 @@ static int scpi_hwmon_probe(struct platform_device *pdev)
 	if (!nr_sensors)
 		return -ENODEV;
 
-	scpi_sensors = devm_kzalloc(dev, sizeof(*scpi_sensors), GFP_KERNEL);
+	scpi_sensors = devm_kzalloc_obj(dev, *scpi_sensors);
 	if (!scpi_sensors)
 		return -ENOMEM;
 
-	scpi_sensors->data = devm_kcalloc(dev, nr_sensors,
-				   sizeof(*scpi_sensors->data), GFP_KERNEL);
+	scpi_sensors->data = devm_kzalloc_objs(dev, *scpi_sensors->data,
+					       nr_sensors);
 	if (!scpi_sensors->data)
 		return -ENOMEM;
 
-	scpi_sensors->attrs = devm_kcalloc(dev, (nr_sensors * 2) + 1,
-				   sizeof(*scpi_sensors->attrs), GFP_KERNEL);
+	scpi_sensors->attrs = devm_kzalloc_objs(dev, *scpi_sensors->attrs,
+						(nr_sensors * 2) + 1);
 	if (!scpi_sensors->attrs)
 		return -ENOMEM;
 
@@ -269,16 +269,16 @@ static int scpi_hwmon_probe(struct platform_device *pdev)
 		if (sensor->info.class != TEMPERATURE)
 			continue;
 
-		zone = devm_kzalloc(dev, sizeof(*zone), GFP_KERNEL);
+		zone = devm_kzalloc_obj(dev, *zone);
 		if (!zone)
 			return -ENOMEM;
 
 		zone->sensor_id = i;
 		zone->scpi_sensors = scpi_sensors;
-		z = devm_thermal_zone_of_sensor_register(dev,
-							 sensor->info.sensor_id,
-							 zone,
-							 &scpi_sensor_ops);
+		z = devm_thermal_of_zone_register(dev,
+						  sensor->info.sensor_id,
+						  zone,
+						  &scpi_sensor_ops);
 		/*
 		 * The call to thermal_zone_of_sensor_register returns
 		 * an error for sensors that are not associated with

@@ -8,6 +8,9 @@
 #ifdef __MINGW32__
 #include <winsock2.h>
 #else
+#ifdef __MSYS__
+#include <cygwin/socket.h>
+#endif
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
@@ -26,10 +29,12 @@ enum {
 	BACKEND_DPDK,
 	BACKEND_PIPE,
 	BACKEND_NONE,
+	BACKEND_WINTAP,
+	BACKEND_SLIRP,
 };
 
 const char *backends[] = { "tap", "macvtap", "raw", "dpdk", "pipe", "loopback",
-			   NULL };
+	"wintap", "slirp", NULL };
 static struct {
 	int backend;
 	const char *ifname;
@@ -82,12 +87,12 @@ in_cksum(const u_short *addr, register int len, u_short csum)
 
 static int lkl_test_sleep(void)
 {
-	struct lkl_timespec ts = {
+	struct __lkl__kernel_timespec ts = {
 		.tv_sec = cla.sleep,
 	};
 	int ret;
 
-	ret = lkl_sys_nanosleep((struct __lkl__kernel_timespec *)&ts, NULL);
+	ret = lkl_sys_nanosleep(&ts, NULL);
 	if (ret < 0) {
 		lkl_test_logf("nanosleep error: %s\n", lkl_strerror(ret));
 		return TEST_FAILURE;
@@ -96,9 +101,10 @@ static int lkl_test_sleep(void)
 	return TEST_SUCCESS;
 }
 
+#define NUM_ICMP 10
 static int lkl_test_icmp(void)
 {
-	int sock, ret;
+	int sock, ret, i;
 	struct lkl_iphdr *iph;
 	struct lkl_icmphdr *icmp;
 	struct lkl_sockaddr_in saddr;
@@ -121,48 +127,52 @@ static int lkl_test_icmp(void)
 		return TEST_FAILURE;
 	}
 
-	icmp = malloc(sizeof(struct lkl_icmphdr *));
-	icmp->type = LKL_ICMP_ECHO;
-	icmp->code = 0;
-	icmp->checksum = 0;
-	icmp->un.echo.sequence = 0;
-	icmp->un.echo.id = 0;
-	icmp->checksum = in_cksum((u_short *)icmp, sizeof(*icmp), 0);
+	for (i = 0; i < NUM_ICMP; i++) {
+		icmp = malloc(sizeof(*icmp));
+		icmp->type = LKL_ICMP_ECHO;
+		icmp->code = 0;
+		icmp->checksum = 0;
+		icmp->un.echo.sequence = htons(i);
+		icmp->un.echo.id = 0;
+		icmp->checksum = in_cksum((u_short *)icmp, sizeof(*icmp), 0);
 
-	ret = lkl_sys_sendto(sock, icmp, sizeof(*icmp), 0,
-			     (struct lkl_sockaddr*)&saddr,
-			     sizeof(saddr));
-	if (ret < 0) {
-		lkl_test_logf("sendto error (%s)\n", lkl_strerror(ret));
-		return TEST_FAILURE;
-	}
+		ret = lkl_sys_sendto(sock, icmp, sizeof(*icmp), 0,
+				     (struct lkl_sockaddr *)&saddr,
+				     sizeof(saddr));
+		if (ret < 0) {
+			lkl_test_logf("sendto error (%s)\n", lkl_strerror(ret));
+			return TEST_FAILURE;
+		}
 
-	free(icmp);
+		free(icmp);
 
-	pfd.fd = sock;
-	pfd.events = LKL_POLLIN;
-	pfd.revents = 0;
+		pfd.fd = sock;
+		pfd.events = LKL_POLLIN;
+		pfd.revents = 0;
 
-	ret = lkl_sys_poll(&pfd, 1, 1000);
-	if (ret < 0) {
-		lkl_test_logf("poll error (%s)\n", lkl_strerror(ret));
-		return TEST_FAILURE;
-	}
+		ret = lkl_sys_poll(&pfd, 1, 1000);
+		if (ret < 0) {
+			lkl_test_logf("poll error (%s)\n", lkl_strerror(ret));
+			return TEST_FAILURE;
+		}
 
-	ret = lkl_sys_recv(sock, buf, sizeof(buf), LKL_MSG_DONTWAIT);
-	if (ret < 0) {
-		lkl_test_logf("recv error (%s)\n", lkl_strerror(ret));
-		return TEST_FAILURE;
-	}
+		ret = lkl_sys_recv(sock, buf, sizeof(buf), LKL_MSG_DONTWAIT);
+		if (ret < 0) {
+			lkl_test_logf("recv error (%s)\n", lkl_strerror(ret));
+			return TEST_FAILURE;
+		}
 
-	iph = (struct lkl_iphdr *)buf;
-	icmp = (struct lkl_icmphdr *)(buf + iph->ihl * 4);
-	/* DHCP server may issue an ICMP echo request to a dhcp client */
-	if ((icmp->type != LKL_ICMP_ECHOREPLY || icmp->code != 0) &&
-	    (icmp->type != LKL_ICMP_ECHO)) {
-		lkl_test_logf("no ICMP echo reply (type=%d, code=%d)\n",
-			      icmp->type, icmp->code);
-		return TEST_FAILURE;
+		iph = (struct lkl_iphdr *)buf;
+		icmp = (struct lkl_icmphdr *)(buf + iph->ihl * 4);
+		/* DHCP server may issue an ICMP echo request to a dhcp client */
+		if ((icmp->type != LKL_ICMP_ECHOREPLY || icmp->code != 0) &&
+		    (icmp->type != LKL_ICMP_ECHO)) {
+			lkl_test_logf("no ICMP echo reply (type=%d, code=%d)\n",
+				      icmp->type, icmp->code);
+			return TEST_FAILURE;
+		}
+		lkl_test_logf("ICMP echo reply (seq=%d)\n", ntohs(icmp->un.echo.sequence));
+
 	}
 
 	return TEST_SUCCESS;
@@ -190,6 +200,14 @@ static int lkl_test_nd_create(void)
 	case BACKEND_PIPE:
 		nd = lkl_netdev_pipe_create(cla.ifname, 0);
 		break;
+	case BACKEND_WINTAP:
+		nd = lkl_netdev_wintap_create(cla.ifname);
+		break;
+#ifdef LKL_HOST_CONFIG_VIRTIO_NET_SLIRP
+	case BACKEND_SLIRP:
+		nd = lkl_netdev_slirp_create();
+		break;
+#endif
 	}
 
 	if (!nd) {
@@ -207,7 +225,13 @@ static int lkl_test_nd_add(void)
 	if (cla.backend == BACKEND_NONE)
 		return TEST_SKIP;
 
-	nd_id = lkl_netdev_add(nd, NULL);
+	struct lkl_netdev_args nd_args;
+	__lkl__u8 mac[LKL_ETH_ALEN] = {0, 0x01, 0, 0, 0, 0xab};
+
+	memset(&nd_args, 0, sizeof(struct lkl_netdev_args));
+	nd_args.mac = mac;
+
+	nd_id = lkl_netdev_add(nd, &nd_args);
 	if (nd_id < 0) {
 		lkl_test_logf("failed to add netdev: %s\n",
 			      lkl_strerror(nd_id));
@@ -227,8 +251,8 @@ static int lkl_test_nd_remove(void)
 	return TEST_SUCCESS;
 }
 
-LKL_TEST_CALL(start_kernel, lkl_start_kernel, 0, &lkl_host_ops,
-	"mem=16M loglevel=8 %s", cla.dhcp ? "ip=dhcp" : "");
+LKL_TEST_CALL(start_kernel, lkl_start_kernel, 0,
+	"mem=32M loglevel=8 %s", cla.dhcp ? "ip=dhcp" : "");
 LKL_TEST_CALL(stop_kernel, lkl_sys_halt, 0);
 
 static int nd_ifindex;
@@ -301,6 +325,8 @@ struct lkl_test tests[] = {
 
 int main(int argc, const char **argv)
 {
+	int ret;
+
 	if (parse_args(argc, argv, args) < 0)
 		return -1;
 
@@ -311,6 +337,12 @@ int main(int argc, const char **argv)
 
 	lkl_host_ops.print = lkl_test_log;
 
-	return lkl_test_run(tests, sizeof(tests)/sizeof(struct lkl_test),
-			    "net %s", backends[cla.backend]);
+	lkl_init(&lkl_host_ops);
+
+	ret = lkl_test_run(tests, sizeof(tests)/sizeof(struct lkl_test),
+			"net %s", backends[cla.backend]);
+
+	lkl_cleanup();
+
+	return ret;
 }

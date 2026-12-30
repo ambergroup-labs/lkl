@@ -8,7 +8,9 @@
 #include <linux/io.h>
 #include <linux/math64.h>
 #include <linux/module.h>
-#include <linux/of_device.h>
+#include <linux/of.h>
+#include <linux/platform_device.h>
+#include <linux/property.h>
 #include <linux/string.h>
 
 #define ADPLL_PLLSS_MMR_LOCK_OFFSET	0x00	/* Managed by MPPULL */
@@ -481,15 +483,13 @@ static const struct clk_ops ti_adpll_ops = {
 
 static int ti_adpll_init_dco(struct ti_adpll_data *d)
 {
-	struct clk_init_data init;
+	struct clk_init_data init = {};
 	struct clk *clock;
 	const char *postfix;
 	int width, err;
 
-	d->outputs.clks = devm_kcalloc(d->dev,
-				       MAX_ADPLL_OUTPUTS,
-				       sizeof(struct clk *),
-				       GFP_KERNEL);
+	d->outputs.clks = devm_kzalloc_objs(d->dev, struct clk *,
+					    MAX_ADPLL_OUTPUTS);
 	if (!d->outputs.clks)
 		return -ENOMEM;
 
@@ -574,14 +574,14 @@ static int ti_adpll_init_clkout(struct ti_adpll_data *d,
 				struct clk *clk1)
 {
 	struct ti_adpll_clkout_data *co;
-	struct clk_init_data init;
+	struct clk_init_data init = {};
 	struct clk_ops *ops;
 	const char *parent_names[2];
 	const char *child_name;
 	struct clk *clock;
 	int err;
 
-	co = devm_kzalloc(d->dev, sizeof(*co), GFP_KERNEL);
+	co = devm_kzalloc_obj(d->dev, *co);
 	if (!co)
 		return -ENOMEM;
 	co->adpll = d;
@@ -593,7 +593,7 @@ static int ti_adpll_init_clkout(struct ti_adpll_data *d,
 	if (err)
 		return err;
 
-	ops = devm_kzalloc(d->dev, sizeof(*ops), GFP_KERNEL);
+	ops = devm_kzalloc_obj(d->dev, *ops);
 	if (!ops)
 		return -ENOMEM;
 
@@ -860,35 +860,23 @@ static int ti_adpll_probe(struct platform_device *pdev)
 {
 	struct device_node *node = pdev->dev.of_node;
 	struct device *dev = &pdev->dev;
-	const struct of_device_id *match;
-	const struct ti_adpll_platform_data *pdata;
 	struct ti_adpll_data *d;
 	struct resource *res;
 	int err;
 
-	match = of_match_device(ti_adpll_match, dev);
-	if (match)
-		pdata = match->data;
-	else
-		return -ENODEV;
-
-	d = devm_kzalloc(dev, sizeof(*d), GFP_KERNEL);
+	d = devm_kzalloc_obj(dev, *d);
 	if (!d)
 		return -ENOMEM;
 	d->dev = dev;
 	d->np = node;
-	d->c = pdata;
+	d->c = device_get_match_data(dev);
 	dev_set_drvdata(d->dev, d);
 	spin_lock_init(&d->lock);
 
-	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
-	if (!res)
-		return -ENODEV;
-	d->pa = res->start;
-
-	d->iobase = devm_ioremap_resource(dev, res);
+	d->iobase = devm_platform_get_and_ioremap_resource(pdev, 0, &res);
 	if (IS_ERR(d->iobase))
 		return PTR_ERR(d->iobase);
+	d->pa = res->start;
 
 	err = ti_adpll_init_registers(d);
 	if (err)
@@ -898,10 +886,8 @@ static int ti_adpll_probe(struct platform_device *pdev)
 	if (err)
 		return err;
 
-	d->clocks = devm_kcalloc(d->dev,
-				 TI_ADPLL_NR_CLOCKS,
-				 sizeof(struct ti_adpll_clock),
-				 GFP_KERNEL);
+	d->clocks = devm_kzalloc_objs(d->dev, struct ti_adpll_clock,
+				      TI_ADPLL_NR_CLOCKS);
 	if (!d->clocks)
 		return -ENOMEM;
 
@@ -931,13 +917,12 @@ free:
 	return err;
 }
 
-static int ti_adpll_remove(struct platform_device *pdev)
+static void ti_adpll_remove(struct platform_device *pdev)
 {
 	struct ti_adpll_data *d = dev_get_drvdata(&pdev->dev);
 
+	of_clk_del_provider(d->np);
 	ti_adpll_free_resources(d);
-
-	return 0;
 }
 
 static struct platform_driver ti_adpll_driver = {

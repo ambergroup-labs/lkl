@@ -1,27 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 /conf
+/conf.exe
 /[gmnq]conf
-/[gmnq]conf-cfg
+/[gmnq]conf-bin
+/[gmnq]conf-cflags
+/[gmnq]conf-libs
 /qconf-moc.cc
-=======
-#
-# Generated files
-#
-config*
-*.lex.c
-*.tab.c
-*.tab.h
-zconf.hash.c
-*.moc
-gconf.glade.h
-*.pot
-*.mo
-
-#
-# configuration programs
-#
-mconf
-nconf
-qconf
-gconf
-kxgettext

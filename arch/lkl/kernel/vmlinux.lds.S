@@ -1,63 +1,88 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+// When building LKL with libFuzzer instrumentation (-fsanitize=fuzzer) provide
+// an empty linker script to avoid section merging. For additional information
+// refer to arch/lkl/Makefile.postlink.
+#if !defined(CONFIG_LKL_FUZZING) || defined(LKL_FUZZING_POSTLINK)
 #include <asm/vmlinux.lds.h>
 #include <asm/thread_info.h>
 #include <asm/page.h>
 #include <asm/cache.h>
 #include <linux/export.h>
 
-/* Some toolchains use a `_' prefix for all user symbols. */
-#ifdef CONFIG_HAVE_UNDERSCORE_SYMBOL_PREFIX
-#define __VMLINUX_SYMBOL(x) _##x
-#define __VMLINUX_SYMBOL_STR(x) "_" #x
-#else
-#define __VMLINUX_SYMBOL(x) x
-#define __VMLINUX_SYMBOL_STR(x) #x
-#endif
-
-/* Indirect, so macros are expanded before pasting. */
-#define VMLINUX_SYMBOL(x) __VMLINUX_SYMBOL(x)
-#define VMLINUX_SYMBOL_STR(x) __VMLINUX_SYMBOL_STR(x)
-
 OUTPUT_FORMAT(CONFIG_OUTPUT_FORMAT)
 
-VMLINUX_SYMBOL(jiffies) = VMLINUX_SYMBOL(jiffies_64);
+jiffies = jiffies_64;
 
+/* FIXME: symbols defined here outside individual sections don't have a final
+ * address assigned because vmlinux is linked incrementally. In the final
+ * linking step (when linked against an application) they can be rearranged away
+ * from the other adjacent symbols or sections in this file which makes them
+ * bogus.
+ *
+ * Fortunatelly, in most cases their are used for informational purposes only,
+ * e.g. printing the init/code/data size early during boot.
+ */
 SECTIONS
 {
-	VMLINUX_SYMBOL(__init_begin) = .;
-	HEAD_TEXT_SECTION
-	INIT_TEXT_SECTION(PAGE_SIZE)
-	INIT_DATA_SECTION(16)
-	PERCPU_SECTION(L1_CACHE_BYTES)
-	VMLINUX_SYMBOL(__init_end) = .;
-
-	VMLINUX_SYMBOL(_stext) = .;
-	VMLINUX_SYMBOL(_text) = . ;
-	VMLINUX_SYMBOL(text) = . ;
-	.text      :
+	/*
+	 * Keep all text symbols in the same section, including init, to keep
+	 * kallsyms partially working - at least for functions. This
+	 * allows us to get non-bogus stack traces.
+	 */
+	.text :
 	{
+		_stext = .;
+		_text = . ;
+		text = . ;
+
+		. = ALIGN(PAGE_SIZE);
+		_sinittext = .;
+		INIT_TEXT
+		_einittext = .;
+
 		TEXT_TEXT
 		SCHED_TEXT
 		LOCK_TEXT
-		CPUIDLE_TEXT
-	}
-	VMLINUX_SYMBOL(_etext) = .;
+		IRQENTRY_TEXT
+		SOFTIRQENTRY_TEXT
 
-	VMLINUX_SYMBOL(_sdata) = .;
+		_etext = .;
+	}
+
+	__init_begin = .;
+	INIT_DATA_SECTION(16)
+	PERCPU_SECTION(L1_CACHE_BYTES)
+	__init_end = .;
+
+	_sdata = .;
 	RO_DATA(PAGE_SIZE)
 	RW_DATA(L1_CACHE_BYTES, PAGE_SIZE, THREAD_SIZE)
-	VMLINUX_SYMBOL(_edata) = .;
+	_edata = .;
 
-	VMLINUX_SYMBOL(__start_ro_after_init) = .;
+	__start_ro_after_init = .;
 	.data..ro_after_init : { *(.data..ro_after_init)}
 	EXCEPTION_TABLE(16)
-	VMLINUX_SYMBOL(__end_ro_after_init) = .;
+	__end_ro_after_init = .;
 	NOTES
 
 	BSS_SECTION(0, 0, 0)
-	VMLINUX_SYMBOL(_end) = .;
+	_end = .;
 
 	STABS_DEBUG
 	DWARF_DEBUG
 
-	DISCARDS
+	/DISCARD/ : {
+		*(.modinfo)
+#if !defined(CONFIG_LKL_FUZZING)
+		EXIT_DISCARDS
+		EXIT_CALL
+#else
+		/* Preserve sanitizer sections needed for fuzzing. */
+#undef SANITIZER_DISCARDS
+#define SANITIZER_DISCARDS
+#endif
+		COMMON_DISCARDS
+	}
 }
+
+#endif // !defined(CONFIG_LKL_FUZZING) || defined(LKL_FUZZING_POSTLINK)

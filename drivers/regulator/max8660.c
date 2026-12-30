@@ -338,10 +338,8 @@ static int max8660_pdata_from_dt(struct device *dev,
 	if (matched <= 0)
 		return matched;
 
-	pdata->subdevs = devm_kcalloc(dev,
-				      matched,
-				      sizeof(struct max8660_subdev_data),
-				      GFP_KERNEL);
+	pdata->subdevs = devm_kzalloc_objs(dev, struct max8660_subdev_data,
+					   matched);
 	if (!pdata->subdevs)
 		return -ENOMEM;
 
@@ -367,9 +365,9 @@ static inline int max8660_pdata_from_dt(struct device *dev,
 }
 #endif
 
-static int max8660_probe(struct i2c_client *client,
-				   const struct i2c_device_id *i2c_id)
+static int max8660_probe(struct i2c_client *client)
 {
+	const struct i2c_device_id *i2c_id = i2c_client_get_device_id(client);
 	struct device *dev = &client->dev;
 	struct max8660_platform_data pdata_of, *pdata = dev_get_platdata(dev);
 	struct regulator_config config = { };
@@ -401,7 +399,7 @@ static int max8660_probe(struct i2c_client *client,
 		return -EINVAL;
 	}
 
-	max8660 = devm_kzalloc(dev, sizeof(struct max8660), GFP_KERNEL);
+	max8660 = devm_kzalloc_obj(dev, struct max8660);
 	if (!max8660)
 		return -ENOMEM;
 
@@ -506,6 +504,7 @@ static struct i2c_driver max8660_driver = {
 	.probe = max8660_probe,
 	.driver		= {
 		.name	= "max8660",
+		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 	},
 	.id_table	= max8660_id,
 };

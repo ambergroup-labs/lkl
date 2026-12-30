@@ -51,7 +51,7 @@ static int gpio_ir_tx_set_carrier(struct rc_dev *dev, u32 carrier)
 static void delay_until(ktime_t until)
 {
 	/*
-	 * delta should never exceed 0.5 seconds (IR_MAX_DURATION) and on
+	 * delta should never exceed 1 second (IR_MAX_DURATION) and on
 	 * m68k ndelay(s64) does not compile; so use s32 rather than s64.
 	 */
 	s32 delta;
@@ -78,8 +78,6 @@ static void gpio_ir_tx_unmodulated(struct gpio_ir *gpio_ir, uint *txbuf,
 	ktime_t edge;
 	int i;
 
-	local_irq_disable();
-
 	edge = ktime_get();
 
 	for (i = 0; i < count; i++) {
@@ -97,7 +95,7 @@ static void gpio_ir_tx_modulated(struct gpio_ir *gpio_ir, uint *txbuf,
 {
 	ktime_t edge;
 	/*
-	 * delta should never exceed 0.5 seconds (IR_MAX_DURATION) and on
+	 * delta should never exceed 1 second (IR_MAX_DURATION) and on
 	 * m68k ndelay(s64) does not compile; so use s32 rather than s64.
 	 */
 	s32 delta;
@@ -109,8 +107,6 @@ static void gpio_ir_tx_modulated(struct gpio_ir *gpio_ir, uint *txbuf,
 				  gpio_ir->carrier);
 	space = DIV_ROUND_CLOSEST((100 - gpio_ir->duty_cycle) *
 				  (NSEC_PER_SEC / 100), gpio_ir->carrier);
-
-	local_irq_disable();
 
 	edge = ktime_get();
 
@@ -165,7 +161,7 @@ static int gpio_ir_tx_probe(struct platform_device *pdev)
 	struct rc_dev *rcdev;
 	int rc;
 
-	gpio_ir = devm_kmalloc(&pdev->dev, sizeof(*gpio_ir), GFP_KERNEL);
+	gpio_ir = devm_kmalloc_obj(&pdev->dev, *gpio_ir);
 	if (!gpio_ir)
 		return -ENOMEM;
 
@@ -174,12 +170,9 @@ static int gpio_ir_tx_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	gpio_ir->gpio = devm_gpiod_get(&pdev->dev, NULL, GPIOD_OUT_LOW);
-	if (IS_ERR(gpio_ir->gpio)) {
-		if (PTR_ERR(gpio_ir->gpio) != -EPROBE_DEFER)
-			dev_err(&pdev->dev, "Failed to get gpio (%ld)\n",
-				PTR_ERR(gpio_ir->gpio));
-		return PTR_ERR(gpio_ir->gpio);
-	}
+	if (IS_ERR(gpio_ir->gpio))
+		return dev_err_probe(&pdev->dev, PTR_ERR(gpio_ir->gpio),
+				     "Failed to get gpio\n");
 
 	rcdev->priv = gpio_ir;
 	rcdev->driver_name = DRIVER_NAME;
@@ -202,7 +195,7 @@ static struct platform_driver gpio_ir_tx_driver = {
 	.probe	= gpio_ir_tx_probe,
 	.driver = {
 		.name	= DRIVER_NAME,
-		.of_match_table = of_match_ptr(gpio_ir_tx_of_match),
+		.of_match_table = gpio_ir_tx_of_match,
 	},
 };
 module_platform_driver(gpio_ir_tx_driver);

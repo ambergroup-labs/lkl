@@ -53,16 +53,17 @@ void unregister_iomem(void *base)
 	iomem_regions[index].ops = NULL;
 }
 
-void *lkl_ioremap(long addr, int size)
+void *lkl_ioremap(lkl_long_t addr, int size)
 {
 	int index = IOMEM_ADDR_TO_INDEX(addr);
+	int offset = IOMEM_ADDR_TO_OFFSET(addr);
 	struct iomem_region *iomem = &iomem_regions[index];
 
 	if (index >= MAX_IOMEM_REGIONS)
 		return NULL;
 
-	if (iomem->ops && size <= iomem->size)
-		return IOMEM_INDEX_TO_ADDR(index);
+	if (iomem->ops && offset + size <= iomem->size)
+		return (void *)addr;
 
 	return NULL;
 }
