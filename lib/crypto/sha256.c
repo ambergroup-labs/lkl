@@ -273,7 +273,7 @@ EXPORT_SYMBOL(sha256);
  * Pre-boot environments (as indicated by __DISABLE_EXPORTS being defined) just
  * need the generic SHA-256 code.  Omit all other features from them.
  */
-#ifndef __DISABLE_EXPORTS
+#if !defined(__DISABLE_EXPORTS) || defined(__CYGWIN__)
 
 #ifndef sha256_finup_2x_arch
 static bool sha256_finup_2x_arch(const struct __sha256_ctx *ctx,

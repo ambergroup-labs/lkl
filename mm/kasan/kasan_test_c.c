@@ -650,6 +650,7 @@ static void kmalloc_memmove_negative_size(struct kunit *test)
 	 * which can result in a crash.
 	 */
 	KASAN_TEST_NEEDS_CONFIG_OFF(test, CONFIG_KASAN_HW_TAGS);
+	KASAN_TEST_NEEDS_CONFIG_ON(test, __HAVE_ARCH_MEMMOVE);
 
 	ptr = kmalloc(size, GFP_KERNEL);
 	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, ptr);
@@ -2296,6 +2297,8 @@ static void copy_user_test_oob(struct kunit *test)
 	unsigned long useraddr;
 	size_t size = 128 - KASAN_GRANULE_SIZE;
 	int __maybe_unused unused;
+
+	KASAN_TEST_NEEDS_CONFIG_ON(test, CONFIG_MMU);
 
 	kmem = kunit_kmalloc(test, size, GFP_KERNEL);
 	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, kmem);

@@ -5,6 +5,7 @@
 /generate_rust_target
 /insert-sys-cert
 /kallsyms
+/kallsyms.exe
 /module.lds
 /recordmcount
 /rustdoc_test_builder
@@ -14,3 +15,4 @@
 /target.json
 /tracepoint-update
 /unifdef
+/unifdef.exe

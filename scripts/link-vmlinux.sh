@@ -143,6 +143,10 @@ kallsyms()
 	info KSYMS "${2}.S"
 	scripts/kallsyms ${kallsymopt} "${1}" "${2}.bin" > "${2}.S"
 
+	if is_enabled CONFIG_KALLSYMS_USE_DATA_SECTION; then
+		kallsymopt="${kallsymopt} --use-data-section"
+	fi
+
 	info AS "${2}.o"
 	${CC} ${NOSTDINC_FLAGS} ${LINUXINCLUDE} ${KBUILD_CPPFLAGS} \
 	      ${KBUILD_AFLAGS} ${KBUILD_AFLAGS_KERNEL} -c -o "${2}.o" "${2}.S"
