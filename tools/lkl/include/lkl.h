@@ -1,6 +1,9 @@
 #ifndef _LKL_H
 #define _LKL_H
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include "lkl_autoconf.h"
 
 #ifdef __cplusplus

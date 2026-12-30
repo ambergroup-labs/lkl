@@ -124,20 +124,19 @@ static void lkl_dma_free(struct device *dev, size_t size, void *cpu_addr,
 	__free_pages(virt_to_page(cpu_addr), get_order(size));
 }
 
-static dma_addr_t lkl_dma_map_page(struct device *dev, struct page *page,
-				   unsigned long offset, size_t size,
-				   enum dma_data_direction dir,
+static dma_addr_t lkl_dma_map_phys(struct device *dev, phys_addr_t phys,
+				   size_t size, enum dma_data_direction dir,
 				   unsigned long attrs)
 {
 	dma_addr_t dma_handle = (dma_addr_t)lkl_ops->pci_ops->map_page(
-		to_pci_dev(dev)->sysdata, page_to_virt(page) + offset, size);
+		to_pci_dev(dev)->sysdata, phys_to_virt(phys), size);
 	if (dma_handle == 0)
 		return DMA_MAPPING_ERROR;
 
 	return dma_handle;
 }
 
-static void lkl_dma_unmap_page(struct device *dev, dma_addr_t dma_addr,
+static void lkl_dma_unmap_phys(struct device *dev, dma_addr_t dma_addr,
 			       size_t size, enum dma_data_direction dir,
 			       unsigned long attrs)
 {
@@ -156,8 +155,8 @@ static int lkl_dma_map_sg(struct device *dev, struct scatterlist *sgl,
 
 		WARN_ON(!sg_page(sg));
 		va = sg_virt(sg);
-		sg_dma_address(sg) = (dma_addr_t)lkl_dma_map_page(
-			dev, sg_page(sg), sg->offset, sg->length, dir, attrs);
+		sg_dma_address(sg) = (dma_addr_t)lkl_dma_map_phys(
+			dev, sg_phys(sg), sg->length, dir, attrs);
 		sg_dma_len(sg) = sg->length;
 	}
 	return nents;
@@ -171,7 +170,7 @@ static void lkl_dma_unmap_sg(struct device *dev, struct scatterlist *sgl,
 	struct scatterlist *sg;
 
 	for_each_sg(sgl, sg, nents, i)
-		lkl_dma_unmap_page(dev, sg_dma_address(sg), sg_dma_len(sg), dir,
+		lkl_dma_unmap_phys(dev, sg_dma_address(sg), sg_dma_len(sg), dir,
 				   attrs);
 }
 
@@ -200,8 +199,8 @@ const struct dma_map_ops lkl_dma_ops = {
 	.free = lkl_dma_free,
 	.map_sg = lkl_dma_map_sg,
 	.unmap_sg = lkl_dma_unmap_sg,
-	.map_page = lkl_dma_map_page,
-	.unmap_page = lkl_dma_unmap_page,
+	.map_phys = lkl_dma_map_phys,
+	.unmap_phys = lkl_dma_unmap_phys,
 	.dma_supported = lkl_dma_supported,
 };
 

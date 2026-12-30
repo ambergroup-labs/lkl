@@ -8,11 +8,9 @@ unsigned long memory_start, memory_end;
 static void *_memory_start;
 static unsigned long mem_size;
 
-void *empty_zero_page;
 
 void __init bootmem_init(unsigned long mem_sz)
 {
-	unsigned long zones_max_pfn[MAX_NR_ZONES] = {0, };
 
 	mem_size = mem_sz;
 
@@ -51,11 +49,7 @@ void __init bootmem_init(unsigned long mem_sz)
 	max_pfn = max_low_pfn = virt_to_pfn((void *)memory_end);
 	min_low_pfn = virt_to_pfn((void *)memory_start);
 
-	empty_zero_page = memblock_alloc(PAGE_SIZE, PAGE_SIZE);
-	memset(empty_zero_page, 0, PAGE_SIZE);
 
-	zones_max_pfn[ZONE_NORMAL] = max_low_pfn;
-	free_area_init(zones_max_pfn);
 }
 
 void __init mem_init(void)
@@ -80,4 +74,21 @@ void free_mem(void)
 	if (lkl_ops->shmem_cleanup)
 		lkl_ops->shmem_cleanup();
 #endif
+}
+
+/*
+ * The kernel image is not part of the LKL memory map, so the generic
+ * virt_to_page(empty_zero_page) cannot be used: allocate the zero page.
+ */
+void __init arch_setup_zero_pages(void)
+{
+	void *zp = memblock_alloc(PAGE_SIZE, PAGE_SIZE);
+
+	memset(zp, 0, PAGE_SIZE);
+	__zero_page = virt_to_page(zp);
+}
+
+void __init arch_zone_limits_init(unsigned long *max_zone_pfns)
+{
+	max_zone_pfns[ZONE_NORMAL] = max_low_pfn;
 }

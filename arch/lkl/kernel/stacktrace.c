@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include <linux/kernel.h>
+#include <linux/kallsyms.h>
 #include <asm/thread_info.h>
 #include <linux/stacktrace.h>
 #include <linux/sched/debug.h>
@@ -29,11 +30,14 @@ void show_stack(struct task_struct *task, unsigned long *sp,
 
 	printk("%s Call Trace:\n", loglvl);
 
-	while (stack && stack - frame <= THREAD_SIZE) {
+	while (stack && cnt < 64) {
 		addr = stack->return_address;
+		if (!__kernel_text_address(addr))
+			break;	/* left the kernel: host frames are not ours to walk */
 		printk("%s #%02d [<0x%016lx>] %pS\n",
 			loglvl, cnt++, addr, (void *)addr);
-		if (stack == stack->next_frame)
+		if (stack->next_frame <= stack ||
+		    (unsigned long)stack->next_frame - (unsigned long)stack > (1UL << 20))
 			break;
 		stack = stack->next_frame;
 	}

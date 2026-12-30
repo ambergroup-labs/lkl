@@ -115,7 +115,7 @@ void *__vmalloc_noprof(unsigned long size, gfp_t gfp_mask)
 	 *  You can't specify __GFP_HIGHMEM with kmalloc() since kmalloc()
 	 * returns only a logical address.
 	 */
-	return kmalloc_noprof(size, (gfp_mask | __GFP_COMP) & ~__GFP_HIGHMEM);
+	return kmalloc_noprof(size, (gfp_mask | __GFP_COMP | __GFP_NOWARN) & ~__GFP_HIGHMEM);
 }
 EXPORT_SYMBOL(__vmalloc_noprof);
 
@@ -305,17 +305,88 @@ void *vmalloc_32_user_noprof(unsigned long size)
 }
 EXPORT_SYMBOL(vmalloc_32_user_noprof);
 
+#ifdef CONFIG_LKL
+struct lkl_vmap {
+	struct list_head list;
+	void *addr;
+	struct page **pages;
+	unsigned int count;
+};
+static LIST_HEAD(lkl_vmaps);
+static DEFINE_SPINLOCK(lkl_vmap_lock);
+
+void *vmap(struct page **pages, unsigned int count, unsigned long flags, pgprot_t prot)
+{
+	struct lkl_vmap *v;
+	unsigned int i;
+
+	if (!count)
+		return NULL;
+	for (i = 1; i < count; i++)
+		if (page_to_pfn(pages[i]) != page_to_pfn(pages[0]) + i)
+			break;
+	if (i == count)
+		return page_address(pages[0]);
+
+	v = kmalloc(sizeof(*v), GFP_NOFS);
+	if (!v)
+		return NULL;
+	v->pages = kmemdup(pages, count * sizeof(*pages), GFP_NOFS);
+	v->addr = kvmalloc((size_t)count << PAGE_SHIFT, GFP_NOFS);
+	if (!v->pages || !v->addr) {
+		kfree(v->pages);
+		kvfree(v->addr);
+		kfree(v);
+		return NULL;
+	}
+	v->count = count;
+	for (i = 0; i < count; i++)
+		memcpy(v->addr + ((size_t)i << PAGE_SHIFT), page_address(pages[i]), PAGE_SIZE);
+	spin_lock(&lkl_vmap_lock);
+	list_add(&v->list, &lkl_vmaps);
+	spin_unlock(&lkl_vmap_lock);
+	return v->addr;
+}
+#else
 void *vmap(struct page **pages, unsigned int count, unsigned long flags, pgprot_t prot)
 {
 	BUG();
 	return NULL;
 }
+#endif
 EXPORT_SYMBOL(vmap);
 
+#ifdef CONFIG_LKL
+void vunmap(const void *addr)
+{
+	struct lkl_vmap *v, *found = NULL;
+	unsigned int i;
+
+	if (!addr)
+		return;
+	spin_lock(&lkl_vmap_lock);
+	list_for_each_entry(v, &lkl_vmaps, list) {
+		if (v->addr == addr) {
+			found = v;
+			list_del(&v->list);
+			break;
+		}
+	}
+	spin_unlock(&lkl_vmap_lock);
+	if (!found)
+		return;		/* contiguous pages: nothing was set up */
+	for (i = 0; i < found->count; i++)
+		memcpy(page_address(found->pages[i]), found->addr + ((size_t)i << PAGE_SHIFT), PAGE_SIZE);
+	kvfree(found->addr);
+	kfree(found->pages);
+	kfree(found);
+}
+#else
 void vunmap(const void *addr)
 {
 	BUG();
 }
+#endif
 EXPORT_SYMBOL(vunmap);
 
 void *vm_map_ram(struct page **pages, unsigned int count, int node)

@@ -14,7 +14,12 @@ config LKL
 	select GENERIC_STRNCPY_FROM_USER
 	select GENERIC_STRNLEN_USER
 	select HAVE_ARCH_KASAN
-	select TRACING
+	select HAVE_PAGE_SIZE_4KB
+	select TRACING if LKL_TRACING
+
+config LKL_TRACING
+	bool "Build LKL with tracing support"
+	default y
 
 config LKL_FUZZING
 	bool "LLVM fuzzing instrumentation"
@@ -196,3 +201,7 @@ config LKL_HOST_MEMMOVE
 	help
 	  Set to "y" if LKL should call the host memmove hook instead of
 	  performing memory moves manually.
+
+config NR_CPUS
+	int
+	default 1

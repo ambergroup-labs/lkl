@@ -9,6 +9,7 @@ generic-y += param.h
 generic-y += parport.h
 generic-y += pci_iomap.h
 generic-y += resource.h
+generic-y += ring_buffer.h
 generic-y += seccomp.h
 generic-y += signal.h
 generic-y += statfs.h

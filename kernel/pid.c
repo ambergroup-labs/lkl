@@ -299,7 +299,8 @@ struct pid *alloc_pid(struct pid_namespace *ns, pid_t *arg_set_tid,
 		/*
 		 * PID 1 (init) must be created first.
 		 */
-		if (!READ_ONCE(tmp->child_reaper) && nr != 1) {
+		if (!IS_ENABLED(CONFIG_LKL) &&
+		    !READ_ONCE(tmp->child_reaper) && nr != 1) {
 			retval = -EINVAL;
 			goto out_free;
 		}

@@ -156,6 +156,8 @@ static void thread_bootstrap(void *_tba)
 
 	lkl_ops->sem_down(ti->sched_sem);
 	kfree(tba);
+	if (ti->dead)
+		lkl_ops->thread_exit();
 	if (ti->prev_sched)
 		schedule_tail(ti->prev_sched);
 

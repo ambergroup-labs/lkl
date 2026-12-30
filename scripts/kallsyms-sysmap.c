@@ -224,7 +224,7 @@ struct sysmap *sysmap_read(const char *path)
 	struct sysmap *map = xcalloc(1, sizeof(*map));
 
 	/* The names point into the mapping; keep it until the map is freed. */
-	if (elf_open_ro(path, (1 << ET_EXEC) | (1 << ET_DYN), &map->elf))
+	if (elf_open_ro(path, (1 << ET_EXEC) | (1 << ET_DYN) | (1 << ET_REL), &map->elf))
 		exit(EXIT_FAILURE);
 	map->syms = elf_read_symbols(&map->elf, &map->nr_syms);
 	map->addr_width = elf_map_long_size(map->elf.base) * 2;

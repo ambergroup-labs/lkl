@@ -114,7 +114,6 @@ static inline pmd_t pfn_pmd(unsigned long page_nr, pgprot_t pgprot)
 extern pgd_t swapper_pg_dir[PTRS_PER_PGD];
 
 /* zero page used for uninitialized stuff */
-extern void *empty_zero_page;
 
 /* Just any arbitrary offset to the start of the vmalloc VM area: the
  * current 8MB value just means that there will be a 8MB "hole" after the
@@ -153,7 +152,6 @@ extern unsigned long memory_end;
  * ZERO_PAGE is a global shared page that is always zero: used
  * for zero-mapped memory areas etc..
  */
-#define ZERO_PAGE(vaddr) virt_to_page(empty_zero_page)
 
 
 #define pmd_none(x)	(!((unsigned long)pmd_val(x) & ~_PAGE_NEWPAGE))

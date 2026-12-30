@@ -63,6 +63,7 @@ static struct addr_range text_ranges[] = {
 static struct sym_entry **table;
 static unsigned int table_size, table_cnt;
 static int all_symbols;
+static int use_data_section;
 static int pc_relative;
 
 /* A dynamic array of symbols, encoded by symbol index. */

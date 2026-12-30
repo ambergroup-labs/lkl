@@ -1,6 +1,9 @@
 #ifndef _LKL_HOST_H
 #define _LKL_HOST_H
 
+#include <stddef.h>
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
