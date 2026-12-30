@@ -8,7 +8,9 @@
 #include <linux/clk.h>
 #include <linux/interrupt.h>
 #include <linux/module.h>
-#include <linux/of_platform.h>
+#include <linux/io.h>
+#include <linux/of.h>
+#include <linux/platform_device.h>
 #include <linux/reset.h>
 #include <media/rc-core.h>
 
@@ -298,7 +300,7 @@ static int mtk_ir_probe(struct platform_device *pdev)
 	int ret = 0;
 	const char *map_name;
 
-	ir = devm_kzalloc(dev, sizeof(struct mtk_ir), GFP_KERNEL);
+	ir = devm_kzalloc_obj(dev, struct mtk_ir);
 	if (!ir)
 		return -ENOMEM;
 
@@ -420,7 +422,7 @@ exit_clkdisable_clk:
 	return ret;
 }
 
-static int mtk_ir_remove(struct platform_device *pdev)
+static void mtk_ir_remove(struct platform_device *pdev)
 {
 	struct mtk_ir *ir = platform_get_drvdata(pdev);
 
@@ -434,8 +436,6 @@ static int mtk_ir_remove(struct platform_device *pdev)
 
 	clk_disable_unprepare(ir->bus);
 	clk_disable_unprepare(ir->clk);
-
-	return 0;
 }
 
 static struct platform_driver mtk_ir_driver = {

@@ -247,19 +247,19 @@ static ssize_t lpc_debug_read(struct file *filp, char __user *ubuf,
 		 */
 		switch(len) {
 		case 4:
-			rc = __put_user((u32)data, (u32 __user *)ubuf);
+			rc = put_user((u32)data, (u32 __user *)ubuf);
 			break;
 		case 2:
 #ifdef __LITTLE_ENDIAN__
 			data >>= 16;
 #endif
-			rc = __put_user((u16)data, (u16 __user *)ubuf);
+			rc = put_user((u16)data, (u16 __user *)ubuf);
 			break;
 		default:
 #ifdef __LITTLE_ENDIAN__
 			data >>= 24;
 #endif
-			rc = __put_user((u8)data, (u8 __user *)ubuf);
+			rc = put_user((u8)data, (u8 __user *)ubuf);
 			break;
 		}
 		if (rc)
@@ -317,15 +317,15 @@ static ssize_t lpc_debug_write(struct file *filp, const char __user *ubuf,
 		 */
 		switch(len) {
 		case 4:
-			rc = __get_user(data, (u32 __user *)ubuf);
+			rc = get_user(data, (u32 __user *)ubuf);
 			data = cpu_to_be32(data);
 			break;
 		case 2:
-			rc = __get_user(data, (u16 __user *)ubuf);
+			rc = get_user(data, (u16 __user *)ubuf);
 			data = cpu_to_be16(data);
 			break;
 		default:
-			rc = __get_user(data, (u8 __user *)ubuf);
+			rc = get_user(data, (u8 __user *)ubuf);
 			break;
 		}
 		if (rc)
@@ -355,7 +355,7 @@ static int opal_lpc_debugfs_create_type(struct dentry *folder,
 					enum OpalLPCAddressType type)
 {
 	struct lpc_debugfs_entry *entry;
-	entry = kzalloc(sizeof(*entry), GFP_KERNEL);
+	entry = kzalloc_obj(*entry);
 	if (!entry)
 		return -ENOMEM;
 	entry->lpc_type = type;
@@ -393,7 +393,7 @@ void __init opal_lpc_init(void)
 	for_each_compatible_node(np, NULL, "ibm,power8-lpc") {
 		if (!of_device_is_available(np))
 			continue;
-		if (!of_get_property(np, "primary", NULL))
+		if (!of_property_present(np, "primary"))
 			continue;
 		opal_lpc_chip_id = of_get_ibm_chip_id(np);
 		of_node_put(np);
@@ -403,7 +403,7 @@ void __init opal_lpc_init(void)
 		return;
 
 	/* Does it support direct mapping ? */
-	if (of_get_property(np, "ranges", NULL)) {
+	if (of_property_present(np, "ranges")) {
 		pr_info("OPAL: Found memory mapped LPC bus on chip %d\n",
 			opal_lpc_chip_id);
 		isa_bridge_init_non_pci(np);

@@ -155,8 +155,7 @@ static int nspire_keypad_probe(struct platform_device *pdev)
 	if (irq < 0)
 		return -EINVAL;
 
-	keypad = devm_kzalloc(&pdev->dev, sizeof(struct nspire_keypad),
-			      GFP_KERNEL);
+	keypad = devm_kzalloc_obj(&pdev->dev, struct nspire_keypad);
 	if (!keypad) {
 		dev_err(&pdev->dev, "failed to allocate keypad memory\n");
 		return -ENOMEM;
@@ -186,8 +185,7 @@ static int nspire_keypad_probe(struct platform_device *pdev)
 		return PTR_ERR(keypad->clk);
 	}
 
-	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
-	keypad->reg_base = devm_ioremap_resource(&pdev->dev, res);
+	keypad->reg_base = devm_platform_get_and_ioremap_resource(pdev, 0, &res);
 	if (IS_ERR(keypad->reg_base))
 		return PTR_ERR(keypad->reg_base);
 

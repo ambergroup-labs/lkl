@@ -8,7 +8,6 @@
 #include <linux/clk.h>
 #include <linux/component.h>
 #include <linux/module.h>
-#include <linux/mod_devicetable.h>
 #include <linux/platform_device.h>
 #include <linux/regmap.h>
 #include <linux/reset.h>
@@ -25,7 +24,7 @@ static int sun6i_drc_bind(struct device *dev, struct device *master,
 	struct sun6i_drc *drc;
 	int ret;
 
-	drc = devm_kzalloc(dev, sizeof(*drc), GFP_KERNEL);
+	drc = devm_kzalloc_obj(dev, *drc);
 	if (!drc)
 		return -ENOMEM;
 	dev_set_drvdata(dev, drc);
@@ -95,11 +94,9 @@ static int sun6i_drc_probe(struct platform_device *pdev)
 	return component_add(&pdev->dev, &sun6i_drc_ops);
 }
 
-static int sun6i_drc_remove(struct platform_device *pdev)
+static void sun6i_drc_remove(struct platform_device *pdev)
 {
 	component_del(&pdev->dev, &sun6i_drc_ops);
-
-	return 0;
 }
 
 static const struct of_device_id sun6i_drc_of_table[] = {

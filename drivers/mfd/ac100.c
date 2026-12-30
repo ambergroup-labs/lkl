@@ -72,7 +72,7 @@ static const struct regmap_config ac100_regmap_config = {
 	.wr_table	= &ac100_writeable_table,
 	.volatile_table	= &ac100_volatile_table,
 	.max_register	= AC100_RTC_GP(15),
-	.cache_type	= REGCACHE_RBTREE,
+	.cache_type	= REGCACHE_MAPLE,
 };
 
 static struct mfd_cell ac100_cells[] = {
@@ -90,7 +90,7 @@ static int ac100_rsb_probe(struct sunxi_rsb_device *rdev)
 	struct ac100_dev *ac100;
 	int ret;
 
-	ac100 = devm_kzalloc(&rdev->dev, sizeof(*ac100), GFP_KERNEL);
+	ac100 = devm_kzalloc_obj(&rdev->dev, *ac100);
 	if (!ac100)
 		return -ENOMEM;
 

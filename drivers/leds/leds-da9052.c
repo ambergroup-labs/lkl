@@ -108,9 +108,7 @@ static int da9052_led_probe(struct platform_device *pdev)
 		goto err;
 	}
 
-	led = devm_kcalloc(&pdev->dev,
-			   pled->num_leds, sizeof(struct da9052_led),
-			   GFP_KERNEL);
+	led = devm_kzalloc_objs(&pdev->dev, struct da9052_led, pled->num_leds);
 	if (!led) {
 		error = -ENOMEM;
 		goto err;
@@ -156,7 +154,7 @@ err:
 	return error;
 }
 
-static int da9052_led_remove(struct platform_device *pdev)
+static void da9052_led_remove(struct platform_device *pdev)
 {
 	struct da9052_led *led = platform_get_drvdata(pdev);
 	struct da9052_pdata *pdata;
@@ -172,8 +170,6 @@ static int da9052_led_remove(struct platform_device *pdev)
 		da9052_set_led_brightness(&led[i], LED_OFF);
 		led_classdev_unregister(&led[i].cdev);
 	}
-
-	return 0;
 }
 
 static struct platform_driver da9052_led_driver = {

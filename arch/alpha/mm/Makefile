@@ -3,6 +3,6 @@
 # Makefile for the linux alpha-specific parts of the memory manager.
 #
 
-ccflags-y := -Werror
+obj-y	:= init.o fault.o tlbflush.o
 
-obj-y	:= init.o fault.o
+obj-$(CONFIG_HUGETLB_PAGE) += hugetlbpage.o

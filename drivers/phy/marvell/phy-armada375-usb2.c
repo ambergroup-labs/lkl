@@ -61,7 +61,7 @@ static const struct phy_ops armada375_usb_phy_ops = {
  * USB3 case it still optional and we use ENODEV.
  */
 static struct phy *armada375_usb_phy_xlate(struct device *dev,
-					struct of_phandle_args *args)
+					const struct of_phandle_args *args)
 {
 	struct armada375_cluster_phy *cluster_phy = dev_get_drvdata(dev);
 
@@ -107,7 +107,7 @@ static int armada375_usb_phy_probe(struct platform_device *pdev)
 	void __iomem *usb_cluster_base;
 	struct armada375_cluster_phy *cluster_phy;
 
-	cluster_phy = devm_kzalloc(dev, sizeof(*cluster_phy), GFP_KERNEL);
+	cluster_phy = devm_kzalloc_obj(dev, *cluster_phy);
 	if (!cluster_phy)
 		return  -ENOMEM;
 

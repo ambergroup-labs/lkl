@@ -84,51 +84,9 @@ static const struct afe_gate aud_clks[CLK_AUD_NR_CLK] = {
 	GATE_AUD2(CLK_AUD_ETDM_OUT1_BCLK, "aud_etdm_out1_bclk", "top_audio", 24),
 };
 
-int mt8186_audsys_clk_register(struct mtk_base_afe *afe)
+static void mt8186_audsys_clk_unregister(void *data)
 {
-	struct mt8186_afe_private *afe_priv = afe->platform_priv;
-	struct clk *clk;
-	struct clk_lookup *cl;
-	int i;
-
-	afe_priv->lookup = devm_kcalloc(afe->dev, CLK_AUD_NR_CLK,
-					sizeof(*afe_priv->lookup),
-					GFP_KERNEL);
-
-	if (!afe_priv->lookup)
-		return -ENOMEM;
-
-	for (i = 0; i < ARRAY_SIZE(aud_clks); i++) {
-		const struct afe_gate *gate = &aud_clks[i];
-
-		clk = clk_register_gate(afe->dev, gate->name, gate->parent_name,
-					gate->flags, afe->base_addr + gate->reg,
-					gate->bit, gate->cg_flags, NULL);
-
-		if (IS_ERR(clk)) {
-			dev_err(afe->dev, "Failed to register clk %s: %ld\n",
-				gate->name, PTR_ERR(clk));
-			continue;
-		}
-
-		/* add clk_lookup for devm_clk_get(SND_SOC_DAPM_CLOCK_SUPPLY) */
-		cl = kzalloc(sizeof(*cl), GFP_KERNEL);
-		if (!cl)
-			return -ENOMEM;
-
-		cl->clk = clk;
-		cl->con_id = gate->name;
-		cl->dev_id = dev_name(afe->dev);
-		clkdev_add(cl);
-
-		afe_priv->lookup[i] = cl;
-	}
-
-	return 0;
-}
-
-void mt8186_audsys_clk_unregister(struct mtk_base_afe *afe)
-{
+	struct mtk_base_afe *afe = data;
 	struct mt8186_afe_private *afe_priv = afe->platform_priv;
 	struct clk *clk;
 	struct clk_lookup *cl;
@@ -148,3 +106,46 @@ void mt8186_audsys_clk_unregister(struct mtk_base_afe *afe)
 		clkdev_drop(cl);
 	}
 }
+
+int mt8186_audsys_clk_register(struct mtk_base_afe *afe)
+{
+	struct mt8186_afe_private *afe_priv = afe->platform_priv;
+	struct clk *clk;
+	struct clk_lookup *cl;
+	int i;
+
+	afe_priv->lookup = devm_kzalloc_objs(afe->dev, *afe_priv->lookup,
+					     CLK_AUD_NR_CLK);
+
+	if (!afe_priv->lookup)
+		return -ENOMEM;
+
+	for (i = 0; i < ARRAY_SIZE(aud_clks); i++) {
+		const struct afe_gate *gate = &aud_clks[i];
+
+		clk = clk_register_gate(afe->dev, gate->name, gate->parent_name,
+					gate->flags, afe->base_addr + gate->reg,
+					gate->bit, gate->cg_flags, NULL);
+
+		if (IS_ERR(clk)) {
+			dev_err(afe->dev, "Failed to register clk %s: %ld\n",
+				gate->name, PTR_ERR(clk));
+			continue;
+		}
+
+		/* add clk_lookup for devm_clk_get(SND_SOC_DAPM_CLOCK_SUPPLY) */
+		cl = kzalloc_obj(*cl);
+		if (!cl)
+			return -ENOMEM;
+
+		cl->clk = clk;
+		cl->con_id = gate->name;
+		cl->dev_id = dev_name(afe->dev);
+		clkdev_add(cl);
+
+		afe_priv->lookup[i] = cl;
+	}
+
+	return devm_add_action_or_reset(afe->dev, mt8186_audsys_clk_unregister, afe);
+}
+

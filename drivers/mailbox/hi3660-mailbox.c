@@ -11,10 +11,9 @@
 #include <linux/iopoll.h>
 #include <linux/mailbox_controller.h>
 #include <linux/module.h>
+#include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
-
-#include "mailbox.h"
 
 #define MBOX_CHAN_MAX			32
 
@@ -241,7 +240,7 @@ static int hi3660_mbox_probe(struct platform_device *pdev)
 	unsigned long ch;
 	int err;
 
-	mbox = devm_kzalloc(dev, sizeof(*mbox), GFP_KERNEL);
+	mbox = devm_kzalloc_obj(dev, *mbox);
 	if (!mbox)
 		return -ENOMEM;
 

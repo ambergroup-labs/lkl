@@ -38,7 +38,7 @@ static int mp2629_probe(struct i2c_client *client)
 	struct mp2629_data *ddata;
 	int ret;
 
-	ddata = devm_kzalloc(&client->dev, sizeof(*ddata), GFP_KERNEL);
+	ddata = devm_kzalloc_obj(&client->dev, *ddata);
 	if (!ddata)
 		return -ENOMEM;
 
@@ -70,7 +70,7 @@ static struct i2c_driver mp2629_driver = {
 		.name = "mp2629",
 		.of_match_table = mp2629_of_match,
 	},
-	.probe_new	= mp2629_probe,
+	.probe		= mp2629_probe,
 };
 module_i2c_driver(mp2629_driver);
 

@@ -13,7 +13,6 @@
 #include <linux/err.h>
 #include <linux/irq.h>
 #include <linux/interrupt.h>
-#include <linux/gpio.h>
 #include <linux/regmap.h>
 #include <linux/uaccess.h>
 #include <linux/regulator/driver.h>
@@ -357,8 +356,7 @@ static const struct regmap_config lp8755_regmap = {
 	.max_register = LP8755_REG_MAX,
 };
 
-static int lp8755_probe(struct i2c_client *client,
-			const struct i2c_device_id *id)
+static int lp8755_probe(struct i2c_client *client)
 {
 	int ret, icnt;
 	struct lp8755_chip *pchip;
@@ -369,8 +367,7 @@ static int lp8755_probe(struct i2c_client *client,
 		return -EOPNOTSUPP;
 	}
 
-	pchip = devm_kzalloc(&client->dev,
-			     sizeof(struct lp8755_chip), GFP_KERNEL);
+	pchip = devm_kzalloc_obj(&client->dev, struct lp8755_chip);
 	if (!pchip)
 		return -ENOMEM;
 
@@ -387,9 +384,8 @@ static int lp8755_probe(struct i2c_client *client,
 		pchip->pdata = pdata;
 		pchip->mphase = pdata->mphase;
 	} else {
-		pchip->pdata = devm_kzalloc(pchip->dev,
-					    sizeof(struct lp8755_platform_data),
-					    GFP_KERNEL);
+		pchip->pdata = devm_kzalloc_obj(pchip->dev,
+						struct lp8755_platform_data);
 		if (!pchip->pdata)
 			return -ENOMEM;
 		ret = lp8755_init_data(pchip);
@@ -422,20 +418,18 @@ err:
 	return ret;
 }
 
-static int lp8755_remove(struct i2c_client *client)
+static void lp8755_remove(struct i2c_client *client)
 {
 	int icnt;
 	struct lp8755_chip *pchip = i2c_get_clientdata(client);
 
 	for (icnt = 0; icnt < LP8755_BUCK_MAX; icnt++)
 		regmap_write(pchip->regmap, icnt, 0x00);
-
-	return 0;
 }
 
 static const struct i2c_device_id lp8755_id[] = {
-	{LP8755_NAME, 0},
-	{}
+	{ .name = LP8755_NAME },
+	{ }
 };
 
 MODULE_DEVICE_TABLE(i2c, lp8755_id);
@@ -443,6 +437,7 @@ MODULE_DEVICE_TABLE(i2c, lp8755_id);
 static struct i2c_driver lp8755_i2c_driver = {
 	.driver = {
 		   .name = LP8755_NAME,
+		   .probe_type = PROBE_PREFER_ASYNCHRONOUS,
 		   },
 	.probe = lp8755_probe,
 	.remove = lp8755_remove,

@@ -1378,8 +1378,7 @@ static int f71805f_probe(struct platform_device *pdev)
 		"f71872f",
 	};
 
-	data = devm_kzalloc(&pdev->dev, sizeof(struct f71805f_data),
-			    GFP_KERNEL);
+	data = devm_kzalloc_obj(&pdev->dev, struct f71805f_data);
 	if (!data)
 		return -ENOMEM;
 
@@ -1480,7 +1479,7 @@ exit_remove_files:
 	return err;
 }
 
-static int f71805f_remove(struct platform_device *pdev)
+static void f71805f_remove(struct platform_device *pdev)
 {
 	struct f71805f_data *data = platform_get_drvdata(pdev);
 	int i;
@@ -1490,8 +1489,6 @@ static int f71805f_remove(struct platform_device *pdev)
 	for (i = 0; i < 4; i++)
 		sysfs_remove_group(&pdev->dev.kobj, &f71805f_group_optin[i]);
 	sysfs_remove_group(&pdev->dev.kobj, &f71805f_group_pwm_freq);
-
-	return 0;
 }
 
 static struct platform_driver f71805f_driver = {

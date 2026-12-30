@@ -402,8 +402,7 @@ static int wm831x_buckv_probe(struct platform_device *pdev)
 
 	dev_dbg(&pdev->dev, "Probing DCDC%d\n", id + 1);
 
-	dcdc = devm_kzalloc(&pdev->dev,  sizeof(struct wm831x_dcdc),
-			    GFP_KERNEL);
+	dcdc = devm_kzalloc_obj(&pdev->dev, struct wm831x_dcdc);
 	if (!dcdc)
 		return -ENOMEM;
 
@@ -505,6 +504,7 @@ static struct platform_driver wm831x_buckv_driver = {
 	.probe = wm831x_buckv_probe,
 	.driver		= {
 		.name	= "wm831x-buckv",
+		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 	},
 };
 
@@ -560,8 +560,7 @@ static int wm831x_buckp_probe(struct platform_device *pdev)
 
 	dev_dbg(&pdev->dev, "Probing DCDC%d\n", id + 1);
 
-	dcdc = devm_kzalloc(&pdev->dev, sizeof(struct wm831x_dcdc),
-			    GFP_KERNEL);
+	dcdc = devm_kzalloc_obj(&pdev->dev, struct wm831x_dcdc);
 	if (!dcdc)
 		return -ENOMEM;
 
@@ -632,6 +631,7 @@ static struct platform_driver wm831x_buckp_driver = {
 	.probe = wm831x_buckp_probe,
 	.driver		= {
 		.name	= "wm831x-buckp",
+		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 	},
 };
 
@@ -689,7 +689,7 @@ static int wm831x_boostp_probe(struct platform_device *pdev)
 	if (pdata == NULL || pdata->dcdc[id] == NULL)
 		return -ENODEV;
 
-	dcdc = devm_kzalloc(&pdev->dev, sizeof(struct wm831x_dcdc), GFP_KERNEL);
+	dcdc = devm_kzalloc_obj(&pdev->dev, struct wm831x_dcdc);
 	if (!dcdc)
 		return -ENOMEM;
 
@@ -747,6 +747,7 @@ static struct platform_driver wm831x_boostp_driver = {
 	.probe = wm831x_boostp_probe,
 	.driver		= {
 		.name	= "wm831x-boostp",
+		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 	},
 };
 
@@ -777,7 +778,7 @@ static int wm831x_epe_probe(struct platform_device *pdev)
 
 	dev_dbg(&pdev->dev, "Probing EPE%d\n", id + 1);
 
-	dcdc = devm_kzalloc(&pdev->dev, sizeof(struct wm831x_dcdc), GFP_KERNEL);
+	dcdc = devm_kzalloc_obj(&pdev->dev, struct wm831x_dcdc);
 	if (!dcdc)
 		return -ENOMEM;
 
@@ -822,6 +823,7 @@ static struct platform_driver wm831x_epe_driver = {
 	.probe = wm831x_epe_probe,
 	.driver		= {
 		.name	= "wm831x-epe",
+		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 	},
 };
 

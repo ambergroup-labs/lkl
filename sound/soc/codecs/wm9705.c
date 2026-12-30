@@ -64,7 +64,7 @@ static const struct regmap_config wm9705_regmap_config = {
 	.reg_stride = 2,
 	.val_bits = 16,
 	.max_register = 0x7e,
-	.cache_type = REGCACHE_RBTREE,
+	.cache_type = REGCACHE_MAPLE,
 
 	.volatile_reg = regmap_ac97_default_volatile,
 
@@ -374,7 +374,7 @@ static int wm9705_probe(struct platform_device *pdev)
 {
 	struct wm9705_priv *wm9705;
 
-	wm9705 = devm_kzalloc(&pdev->dev, sizeof(*wm9705), GFP_KERNEL);
+	wm9705 = devm_kzalloc_obj(&pdev->dev, *wm9705);
 	if (wm9705 == NULL)
 		return -ENOMEM;
 

@@ -128,7 +128,7 @@ static struct max8952_platform_data *max8952_parse_dt(struct device *dev)
 	int ret;
 	int i;
 
-	pd = devm_kzalloc(dev, sizeof(*pd), GFP_KERNEL);
+	pd = devm_kzalloc_obj(dev, *pd);
 	if (!pd)
 		return NULL;
 
@@ -171,8 +171,7 @@ static struct max8952_platform_data *max8952_parse_dt(struct device *dev)
 }
 #endif
 
-static int max8952_pmic_probe(struct i2c_client *client,
-		const struct i2c_device_id *i2c_id)
+static int max8952_pmic_probe(struct i2c_client *client)
 {
 	struct i2c_adapter *adapter = client->adapter;
 	struct max8952_platform_data *pdata = dev_get_platdata(&client->dev);
@@ -195,8 +194,7 @@ static int max8952_pmic_probe(struct i2c_client *client,
 	if (!i2c_check_functionality(adapter, I2C_FUNC_SMBUS_BYTE))
 		return -EIO;
 
-	max8952 = devm_kzalloc(&client->dev, sizeof(struct max8952_data),
-			       GFP_KERNEL);
+	max8952 = devm_kzalloc_obj(&client->dev, struct max8952_data);
 	if (!max8952)
 		return -ENOMEM;
 
@@ -308,8 +306,8 @@ static int max8952_pmic_probe(struct i2c_client *client,
 }
 
 static const struct i2c_device_id max8952_ids[] = {
-	{ "max8952", 0 },
-	{ },
+	{ .name = "max8952" },
+	{ }
 };
 MODULE_DEVICE_TABLE(i2c, max8952_ids);
 
@@ -317,6 +315,7 @@ static struct i2c_driver max8952_pmic_driver = {
 	.probe		= max8952_pmic_probe,
 	.driver		= {
 		.name	= "max8952",
+		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 		.of_match_table = of_match_ptr(max8952_dt_match),
 	},
 	.id_table	= max8952_ids,

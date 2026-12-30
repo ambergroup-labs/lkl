@@ -3,7 +3,6 @@
 #include <linux/clk-provider.h>
 #include <linux/init.h>
 #include <linux/of.h>
-#include <linux/of_device.h>
 #include <linux/platform_device.h>
 
 #include <dt-bindings/clock/bcm3368-clock.h>
@@ -497,8 +496,7 @@ static int clk_bcm63xx_probe(struct platform_device *pdev)
 		maxbit = max_t(u8, maxbit, entry->bit);
 	maxbit++;
 
-	hw = devm_kzalloc(&pdev->dev, struct_size(hw, data.hws, maxbit),
-			  GFP_KERNEL);
+	hw = devm_kzalloc_flex(&pdev->dev, *hw, data.hws, maxbit);
 	if (!hw)
 		return -ENOMEM;
 
@@ -541,7 +539,7 @@ out_err:
 	return ret;
 }
 
-static int clk_bcm63xx_remove(struct platform_device *pdev)
+static void clk_bcm63xx_remove(struct platform_device *pdev)
 {
 	struct clk_bcm63xx_hw *hw = platform_get_drvdata(pdev);
 	int i;
@@ -552,8 +550,6 @@ static int clk_bcm63xx_remove(struct platform_device *pdev)
 		if (!IS_ERR(hw->data.hws[i]))
 			clk_hw_unregister_gate(hw->data.hws[i]);
 	}
-
-	return 0;
 }
 
 static const struct of_device_id clk_bcm63xx_dt_ids[] = {

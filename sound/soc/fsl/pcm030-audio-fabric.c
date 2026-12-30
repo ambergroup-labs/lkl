@@ -9,12 +9,9 @@
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/device.h>
-#include <linux/of_device.h>
-#include <linux/of_platform.h>
+#include <linux/of.h>
 
 #include <sound/soc.h>
-
-#include "mpc5200_dma.h"
 
 #define DRV_NAME "pcm030-audio-fabric"
 
@@ -66,8 +63,7 @@ static int pcm030_fabric_probe(struct platform_device *op)
 	if (!of_machine_is_compatible("phytec,pcm030"))
 		return -ENODEV;
 
-	pdata = devm_kzalloc(&op->dev, sizeof(struct pcm030_audio_data),
-			     GFP_KERNEL);
+	pdata = devm_kzalloc_obj(&op->dev, struct pcm030_audio_data);
 	if (!pdata)
 		return -ENOMEM;
 
@@ -109,14 +105,12 @@ static int pcm030_fabric_probe(struct platform_device *op)
 
 }
 
-static int pcm030_fabric_remove(struct platform_device *op)
+static void pcm030_fabric_remove(struct platform_device *op)
 {
 	struct pcm030_audio_data *pdata = platform_get_drvdata(op);
 
 	snd_soc_unregister_card(pdata->card);
 	platform_device_unregister(pdata->codec_device);
-
-	return 0;
 }
 
 static const struct of_device_id pcm030_audio_match[] = {

@@ -163,7 +163,7 @@ static int mv_hsic_phy_probe(struct platform_device *pdev)
 	struct phy_provider *phy_provider;
 	struct mv_hsic_phy *mv_phy;
 
-	mv_phy = devm_kzalloc(&pdev->dev, sizeof(*mv_phy), GFP_KERNEL);
+	mv_phy = devm_kzalloc_obj(&pdev->dev, *mv_phy);
 	if (!mv_phy)
 		return -ENOMEM;
 
@@ -199,7 +199,7 @@ static struct platform_driver mv_hsic_phy_driver = {
 	.probe	= mv_hsic_phy_probe,
 	.driver = {
 		.name   = "mv-hsic-phy",
-		.of_match_table = of_match_ptr(mv_hsic_phy_dt_match),
+		.of_match_table = mv_hsic_phy_dt_match,
 	},
 };
 module_platform_driver(mv_hsic_phy_driver);

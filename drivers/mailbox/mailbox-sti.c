@@ -17,11 +17,9 @@
 #include <linux/mailbox_controller.h>
 #include <linux/module.h>
 #include <linux/of.h>
-#include <linux/of_device.h>
 #include <linux/platform_device.h>
+#include <linux/property.h>
 #include <linux/slab.h>
-
-#include "mailbox.h"
 
 #define STI_MBOX_INST_MAX	4      /* RAM saving: Max supported instances */
 #define STI_MBOX_CHAN_MAX	20     /* RAM saving: Max supported channels  */
@@ -363,7 +361,7 @@ static struct mbox_chan *sti_mbox_xlate(struct mbox_controller *mbox,
 		return ERR_PTR(-EBUSY);
 	}
 
-	chan_info = devm_kzalloc(mbox->dev, sizeof(*chan_info), GFP_KERNEL);
+	chan_info = devm_kzalloc_obj(mbox->dev, *chan_info);
 	if (!chan_info)
 		return ERR_PTR(-ENOMEM);
 
@@ -403,7 +401,6 @@ MODULE_DEVICE_TABLE(of, sti_mailbox_match);
 
 static int sti_mbox_probe(struct platform_device *pdev)
 {
-	const struct of_device_id *match;
 	struct mbox_controller *mbox;
 	struct sti_mbox_device *mdev;
 	struct device_node *np = pdev->dev.of_node;
@@ -411,14 +408,13 @@ static int sti_mbox_probe(struct platform_device *pdev)
 	int irq;
 	int ret;
 
-	match = of_match_device(sti_mailbox_match, &pdev->dev);
-	if (!match) {
+	pdev->dev.platform_data = (struct sti_mbox_pdata *)device_get_match_data(&pdev->dev);
+	if (!pdev->dev.platform_data) {
 		dev_err(&pdev->dev, "No configuration found\n");
 		return -ENODEV;
 	}
-	pdev->dev.platform_data = (struct sti_mbox_pdata *) match->data;
 
-	mdev = devm_kzalloc(&pdev->dev, sizeof(*mdev), GFP_KERNEL);
+	mdev = devm_kzalloc_obj(&pdev->dev, *mdev);
 	if (!mdev)
 		return -ENOMEM;
 
@@ -432,12 +428,11 @@ static int sti_mbox_probe(struct platform_device *pdev)
 	if (ret)
 		mdev->name = np->full_name;
 
-	mbox = devm_kzalloc(&pdev->dev, sizeof(*mbox), GFP_KERNEL);
+	mbox = devm_kzalloc_obj(&pdev->dev, *mbox);
 	if (!mbox)
 		return -ENOMEM;
 
-	chans = devm_kcalloc(&pdev->dev,
-			     STI_MBOX_CHAN_MAX, sizeof(*chans), GFP_KERNEL);
+	chans = devm_kzalloc_objs(&pdev->dev, *chans, STI_MBOX_CHAN_MAX);
 	if (!chans)
 		return -ENOMEM;
 
@@ -472,10 +467,8 @@ static int sti_mbox_probe(struct platform_device *pdev)
 					sti_mbox_irq_handler,
 					sti_mbox_thread_handler,
 					IRQF_ONESHOT, mdev->name, mdev);
-	if (ret) {
-		dev_err(&pdev->dev, "Can't claim IRQ %d\n", irq);
+	if (ret)
 		return -EINVAL;
-	}
 
 	dev_info(&pdev->dev, "%s: Registered Tx/Rx Mailbox\n", mdev->name);
 

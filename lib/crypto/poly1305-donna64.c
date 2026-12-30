@@ -6,11 +6,10 @@
  * public domain.
  */
 
-#include <linux/kernel.h>
-#include <asm/unaligned.h>
 #include <crypto/internal/poly1305.h>
-
-typedef __uint128_t u128;
+#include <linux/export.h>
+#include <linux/kernel.h>
+#include <linux/unaligned.h>
 
 void poly1305_core_setkey(struct poly1305_core_key *key,
 			  const u8 raw_key[POLY1305_BLOCK_SIZE])
@@ -33,7 +32,7 @@ EXPORT_SYMBOL(poly1305_core_setkey);
 
 void poly1305_core_blocks(struct poly1305_state *state,
 			  const struct poly1305_core_key *key, const void *src,
-			  unsigned int nblocks, u32 hibit)
+			  size_t nblocks, u32 hibit)
 {
 	const u8 *input = src;
 	u64 hibit64;

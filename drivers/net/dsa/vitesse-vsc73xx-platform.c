@@ -91,7 +91,7 @@ static int vsc73xx_platform_probe(struct platform_device *pdev)
 	struct vsc73xx_platform *vsc_platform;
 	int ret;
 
-	vsc_platform = devm_kzalloc(dev, sizeof(*vsc_platform), GFP_KERNEL);
+	vsc_platform = devm_kzalloc_obj(dev, *vsc_platform);
 	if (!vsc_platform)
 		return -ENOMEM;
 
@@ -112,18 +112,14 @@ static int vsc73xx_platform_probe(struct platform_device *pdev)
 	return vsc73xx_probe(&vsc_platform->vsc);
 }
 
-static int vsc73xx_platform_remove(struct platform_device *pdev)
+static void vsc73xx_platform_remove(struct platform_device *pdev)
 {
 	struct vsc73xx_platform *vsc_platform = platform_get_drvdata(pdev);
 
 	if (!vsc_platform)
-		return 0;
+		return;
 
 	vsc73xx_remove(&vsc_platform->vsc);
-
-	platform_set_drvdata(pdev, NULL);
-
-	return 0;
 }
 
 static void vsc73xx_platform_shutdown(struct platform_device *pdev)

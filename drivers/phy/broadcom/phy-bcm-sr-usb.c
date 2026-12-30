@@ -209,7 +209,7 @@ static const struct phy_ops sr_phy_ops = {
 };
 
 static struct phy *bcm_usb_phy_xlate(struct device *dev,
-				     struct of_phandle_args *args)
+				     const struct of_phandle_args *args)
 {
 	struct bcm_usb_phy_cfg *phy_cfg;
 	int phy_idx;
@@ -260,8 +260,7 @@ static int bcm_usb_phy_create(struct device *dev, struct device_node *node,
 			phy_set_drvdata(phy_cfg[idx].phy, &phy_cfg[idx]);
 		}
 	} else if (version == BCM_SR_USB_HS_PHY) {
-		phy_cfg = devm_kzalloc(dev, sizeof(struct bcm_usb_phy_cfg),
-				       GFP_KERNEL);
+		phy_cfg = devm_kzalloc_obj(dev, struct bcm_usb_phy_cfg);
 		if (!phy_cfg)
 			return -ENOMEM;
 
@@ -311,7 +310,7 @@ static int bcm_usb_phy_probe(struct platform_device *pdev)
 
 	of_id = of_match_node(bcm_usb_phy_of_match, dn);
 	if (of_id)
-		version = (enum bcm_usb_phy_version)of_id->data;
+		version = (uintptr_t)of_id->data;
 	else
 		return -ENODEV;
 
